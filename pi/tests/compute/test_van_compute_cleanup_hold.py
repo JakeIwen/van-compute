@@ -237,7 +237,7 @@ class PreviousGroupTests(unittest.TestCase):
     def test_a_group_id_reused_during_the_hold_ends_it_without_more_kills(self):
         kills = []
         starts = iter(["100", "100", "999"])
-        fixture = self.hold_previous(
+        self.hold_previous(
             {"cleanup_group_start": "100"}, alive_checks=10**6,
             identify=lambda _group: next(starts, "999"), kill=kills.append,
         )
@@ -249,7 +249,7 @@ class PreviousGroupTests(unittest.TestCase):
         # its members remain): the members must not be killed as the original.
         kills = []
         readings = iter(["100", "999"])
-        fixture = self.hold_previous(
+        self.hold_previous(
             {"cleanup_group_start": "100"}, alive_checks=10**6,
             identify=lambda _group: next(readings, None), kill=kills.append,
         )

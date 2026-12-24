@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import json
-import plistlib
-import re
 
 from .constants import OLD_COMPUTE_ROOT, QUEUE_ROOT, RELEASE_LINK_GUARD, REMOTE_RELEASES, REMOTE_ROOT, REMOTE_SCRIPTS
 from .models import DeploymentError, SourceRelease

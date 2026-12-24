@@ -10,7 +10,7 @@ from io import BytesIO, TextIOWrapper
 import os
 from pathlib import Path
 import stat
-import sys
+import sys  # Mount-boundary tests patch retention.sys.platform for both hosts.
 import time
 from typing import Callable, Iterator
 import uuid

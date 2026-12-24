@@ -575,7 +575,6 @@ class CanStopTests(BrokerHarness, unittest.TestCase):
             mock.patch.object(broker, "_wait_for_process", failing_wait),
             mock.patch.object(broker, "_process_group_exists", group_exists),
             mock.patch.object(broker, "CleanupHold", hold),
-            mock.patch.object(engine_process, "GROUP_GONE_TIMEOUT", 0.1),
             mock.patch.object(broker, "read_boot_id", lambda: "boot-1"),
         ]
         with contextlib.ExitStack() as stack:
@@ -745,8 +744,6 @@ class CanStopTests(BrokerHarness, unittest.TestCase):
                 pi_cleanup_hold.CleanupHold, sleep=advance,
                 clock=lambda: fake["now"], log=lambda _line: None,
             ),
-        ), mock.patch.object(
-            engine_process, "GROUP_GONE_TIMEOUT", 0.1
         ), contextlib.redirect_stderr(error):
             code = broker.main(["--root", str(self.root)])
         self.assertEqual(code, 2)
@@ -952,7 +949,7 @@ class CanStopTests(BrokerHarness, unittest.TestCase):
         self.assertTrue(manifest["cleanup_unconfirmed"])
 
     def test_a_full_disk_does_not_stop_resuming_an_unmarked_running_job(self):
-        submitted = self.claim_and_mark(False)
+        self.claim_and_mark(False)
 
         def enospc(path, payload, *args, **kwargs):
             raise OSError(errno.ENOSPC, "No space left on device")
@@ -978,7 +975,7 @@ class CanStopTests(BrokerHarness, unittest.TestCase):
                 eligibility=broker.local_eligibility,
             )
         self.assertIsNotNone(manifest, reason)
-        result = self.restart(request)  # recovery proper, once writes work again
+        self.restart(request)  # recovery proper, once writes work again
         self.assertFalse(self.group_alive(group))
 
     def test_a_reboot_skips_the_hold_but_still_discards_the_cache(self):
@@ -1078,7 +1075,7 @@ class CanStopTests(BrokerHarness, unittest.TestCase):
         self.assertIn("previous broker instance", json.dumps(result))
 
     def test_an_unmarked_running_job_still_resumes(self):
-        submitted = self.claim_and_mark(False)
+        self.claim_and_mark(False)
         result = self.run_with(lambda _dir=None: QUIET)
         self.assertEqual(result["action"], "executed")
         self.assertTrue(result["ok"], result)

@@ -18,9 +18,10 @@ import tempfile
 from typing import Callable, Mapping, Protocol, Sequence, TypeVar
 
 from van_compute import protocol
+# Host adapters import shared supervision through the engine.
 from van_compute.engine_process import (
     DEFAULT_TERMINATE_GRACE, Host, ProcessOutcome, kill_and_reap_group,
-    process_group_exists, terminate_group, wait4_nohang, wait_for_group_gone,
+    process_group_exists, terminate_group, wait4_nohang,
     wait_for_process,
 )
 

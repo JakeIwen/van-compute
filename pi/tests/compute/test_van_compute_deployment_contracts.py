@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import errno
-import io
 import json
 import os
 from pathlib import Path
@@ -13,18 +11,16 @@ import tempfile
 import unittest
 from unittest import mock
 
-from macbook.scripts.van_compute_installer import cli as installer_cli
 from macbook.scripts.van_compute_installer import constants as installer_constants
 from macbook.scripts.van_compute_installer import mac as installer_mac
 from macbook.scripts.van_compute_installer import orchestrator as installer_orchestrator
 from macbook.scripts.van_compute_installer.models import (
-    DeploymentError, Options, Paths,
+    DeploymentError, Options,
 )
-from macbook.scripts.van_compute_installer.orchestrator import Installer
 from pi.tests.compute.van_compute_deployment_support import (
     BROKER_SERVICE, COMPUTE_ROOT, EXAMPLE_TASKS, FRONTEND_CLI,
-    INSTALLER, QUEUE_CLI, SHIM, UPGRADE_GATE,
-    DeploymentFixtureMixin, FakeCompleted, FakeLocal, FakeLock, FakeRemote,
+    QUEUE_CLI, UPGRADE_GATE,
+    DeploymentFixtureMixin, FakeLocal, FakeRemote,
     WorkflowInstaller,
 )
 from pi.tests.unit_contract import command_arguments, parse_directives, parse_environment

@@ -1483,14 +1483,6 @@ def real_declared_output(result_root: Path, relative: Path) -> Path | None:
     return engine.real_declared_output(result_root, relative, WorkerError)
 
 
-def real_declared_output_directory(
-    result_root: Path,
-    relative: Path,
-) -> Path | None:
-    output = real_declared_output(result_root, relative)
-    return output if output is not None and output.is_dir() else None
-
-
 def package_declared_output_directories(
     manifest: Mapping[str, object], result_root: Path, maximum_result_bytes: int
 ) -> dict[str, str]:

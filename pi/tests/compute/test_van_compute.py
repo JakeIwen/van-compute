@@ -660,7 +660,7 @@ class QueueLifecycleTests(unittest.TestCase):
     def test_old_tokenless_running_jobs_remain_compatible(self):
         submitted = self.submit()
         root = queue.safe_root(self.queue_root)
-        claimed = queue.worker_claim(root, "legacy-worker")
+        queue.worker_claim(root, "legacy-worker")
         running = root / "running" / submitted["id"]
         manifest = queue.load_json(running / "manifest.json")
         manifest.pop("lease_token")
@@ -1137,7 +1137,6 @@ class QueueLifecycleTests(unittest.TestCase):
             self.assertFalse(destination.exists())
 
     def test_linux_opened_fd_verification_fails_closed_without_proc(self):
-        source_root = self.source_root.resolve()
         original_readlink = queue.os.readlink
 
         def missing_proc(path, *args, **kwargs):

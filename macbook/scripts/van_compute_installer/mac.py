@@ -14,7 +14,7 @@ from typing import Sequence, TextIO
 import uuid
 
 from .constants import (
-    DEPLOYMENT_HASH_FILE, LABEL, MANIFEST_FILE, OWNER_RE, PROVENANCE_FILE,
+    DEPLOYMENT_HASH_FILE, LABEL, OWNER_RE, PROVENANCE_FILE,
     SANDBOX_DENIAL_PROBE, SANDBOX_PROFILE, SOURCE_HASH_FILE,
 )
 from .models import DeploymentError, OwnedBuild, SourceRelease

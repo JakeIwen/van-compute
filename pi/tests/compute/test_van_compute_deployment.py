@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import errno
-import importlib.util
 import io
 import json
 import os
@@ -17,20 +16,13 @@ from unittest import mock
 
 from macbook.scripts.van_compute_installer import cli as installer_cli
 from macbook.scripts.van_compute_installer import constants as installer_constants
-from macbook.scripts.van_compute_installer import mac as installer_mac
-from macbook.scripts.van_compute_installer import orchestrator as installer_orchestrator
 from macbook.scripts.van_compute_installer.models import (
-    DeploymentError, Options, Paths, SourceRelease,
+    DeploymentError, Options,
 )
-from macbook.scripts.van_compute_installer.orchestrator import Installer
 from pi.tests.compute.van_compute_deployment_support import (
-    BROKER_SERVICE, COMPUTE_ROOT, EXAMPLE_TASKS, FRONTEND_CLI,
-    INSTALLER, QUEUE_CLI, REPOSITORY_ROOT, SHIM, UPGRADE_GATE,
-    DeploymentFixtureMixin, FakeCompleted, FakeLocal, FakeLock, FakeRemote,
+    REPOSITORY_ROOT, SHIM, DeploymentFixtureMixin, FakeLocal, FakeRemote,
     WorkflowInstaller,
 )
-from pi.tests.unit_contract import command_arguments, parse_directives, parse_environment
-from van_compute import protocol
 
 
 class VanComputeDeploymentTests(DeploymentFixtureMixin, unittest.TestCase):

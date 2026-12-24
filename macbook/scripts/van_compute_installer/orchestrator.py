@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import shutil
 
-from .constants import OLD_COMPUTE_ROOT, REMOTE_RELEASES
+from .constants import REMOTE_RELEASES
 from .core import InstallerCore
 from .mac import MacProvisionMixin
 from .models import DeploymentError

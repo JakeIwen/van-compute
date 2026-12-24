@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 from van_compute import broker, config, pi_health, queue
-from van_compute.can_activity import CanProbe, CanQuietTracker
+from van_compute.can_activity import CanProbe
 from van_compute.config import HealthThresholds
 from van_compute.pi_health import HealthProbeError
 from van_compute.pi_health_monitor import HealthMonitor

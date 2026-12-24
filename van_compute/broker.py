@@ -48,6 +48,7 @@ from van_compute.pi_once import run_once_command
 from van_compute.pi_can_stop import CanStopped, StopLatch, requeue_after_can_stop
 from van_compute.pi_gate_flags import add_gate_arguments, validated_thresholds
 from van_compute.pi_health_monitor import HealthMonitor, observe_and_pick_reader
+# Preserve the broker import path for health probes and types moved to pi_health.
 from van_compute.pi_health import (
     HealthAssessment,
     HealthProbeError,
@@ -889,14 +890,6 @@ def bubblewrap_self_test(
 
 def _real_declared_output(result_root: Path, relative: Path) -> Path | None:
     return engine.real_declared_output(result_root, relative, BrokerError)
-
-
-def _real_declared_output_directory(
-    result_root: Path,
-    relative: Path,
-) -> Path | None:
-    output = _real_declared_output(result_root, relative)
-    return output if output is not None and output.is_dir() else None
 
 
 def validate_declared_outputs(

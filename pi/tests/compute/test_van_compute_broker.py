@@ -1,22 +1,18 @@
-import argparse
 import dataclasses
 from contextlib import redirect_stderr, redirect_stdout
 import datetime as dt
 from io import BytesIO, StringIO
 import json
-import os
 from pathlib import Path
 import signal
 import sys
-import tempfile
-import time
 import unittest
 from unittest import mock
 
 from van_compute import frontend as pi_compute
-from van_compute import queue, limited_child, broker, config, protocol
+from van_compute import queue, limited_child, broker, protocol
 from pi.tests.compute.van_compute_test_fixtures import (
-    BrokerHarness, DECLARATION, GOOD_HEALTH, LOCAL_SCRIPT, SUMMARY_SCRIPT,
+    BrokerHarness, DECLARATION, GOOD_HEALTH,
 )
 
 
