@@ -25,7 +25,7 @@ needed. The queue and broker are intentionally not a general remote shell.
   heartbeat, and transfer channels below vanpi's per-connection session limit.
 - Heartbeats are leases. The broker never pings or probes the network.
 - While any non-local compute lease is fresh, queued work is left for remote
-  workers. This naturally extends to additional compute nodes later.
+  workers, including any additional compute nodes.
 - If every remote lease is stale, the broker waits a short grace period and may
   run one eligible task locally. CAN transmit activity, memory, swap paging,
   CPU use, temperature, throttling, disk free space, runtime, file size, and
@@ -101,8 +101,7 @@ quiet chain). The first stop cause latched wins:
   `worker_finish`. A later claim gets a fresh lease token, and uploads under
   the old token are rejected. If ownership was lost, or the queue is under
   maintenance, the job is left exactly as it is.
-- A service stop keeps today's behavior: the job fails with an interrupted
-  result.
+- A service stop fails the job with an interrupted result.
 - CAN is also checked before staging and again, with the task cache held,
   immediately before the child launches; a lock there requeues with no child
   started.
@@ -336,9 +335,8 @@ DNS, no UDP). Pi jobs still have no network, and an unsandboxed Mac worker
 
 A repo task may declare `"cache": "<name>"` in `.van-compute.json` (lowercase
 letters, digits and hyphens, at most 64 characters). That job's
-`XDG_CACHE_HOME` is then a directory that outlives the job, instead of a
-private per-job one. It exists to avoid re-downloading package-manager
-downloads on every run; venvs and results stay per job.
+`XDG_CACHE_HOME` then points to a persistent directory to avoid repeated
+package-manager downloads; venvs and results stay per job.
 
 - **Scope.** One cache per worker (Pi broker and Mac worker each keep their
   own), keyed by the job's `source_root` path and the declared name, so the
@@ -422,10 +420,9 @@ before performing any deletion; do not modify immutable deployed packages.
 
 ## Install
 
-The shell path remains the supported compatibility entry point, but it now execs
-the Python deployer with the same arguments. From this checkout in a freshly
-opened Terminal.app or iTerm window—not a Codex-managed or otherwise sandboxed
-shell:
+The supported compatibility shell entry point execs the Python deployer with
+unchanged arguments. From this checkout in a freshly opened Terminal.app or iTerm
+window—not a Codex-managed or otherwise sandboxed shell:
 
 ```zsh
 ./macbook/scripts/install_van_compute_worker.zsh
@@ -456,16 +453,13 @@ dashboard updates. The van-dashboard repo's `docs/cutover.md` records the
 dashboard migration and its recovery context, not a requirement to redo it.
 Do not deploy the dashboard with the retired scripts service selector.
 
-Broad scripts sync still updates scripts and invokes the compute installer,
-not the dashboard deployer. It no longer preflights the compute provider (that
-check moved to the dashboard deployer). It uploads scripts, then
-`sync_compute` runs the compute installer with `--if-needed`; the installer owns
-its drain, fence and heartbeat gates and may install a missing or unhealthy
-provider. Do not assume broad sync verifies provider prerequisites before it
-writes.
+Broad scripts sync uploads scripts without a compute provider preflight, then
+`sync_compute` runs the compute installer with `--if-needed`, not the dashboard
+deployer. The installer owns its drain, fence and heartbeat gates and may
+install a missing or unhealthy provider. Do not assume broad sync verifies
+provider prerequisites before it writes.
 
-The compute safety requirements still apply: use reviewed source, review the
-local-only plan first, and retain the coupled
+Use reviewed source, review the local-only plan first, and retain the coupled
 Pi/Mac installer and its drain/fence/heartbeat gates. Installed compute releases
 carry their own frozen installer CLI and sibling helper package for recovery,
 independent of the deployment worktree. Broad sync reads the primary `scripts`
@@ -519,9 +513,6 @@ ssh pi@vanpi.lan 'set -eu; /usr/bin/systemctl is-active van-compute-broker.servi
 </details>
 
 ### Routine scripts and compute updates
-
-Routine repository-wide scripts and compute updates remain supported; dashboard
-updates use the separate deployer above:
 
 ```zsh
 /Users/jacobr/dev/scripts/pi/sync_scripts.sh
@@ -596,11 +587,10 @@ Ambiguous, mounted or unrecognized retention candidates are kept rather than
 deleted. Mac same-version repairs skip pruning so they cannot mistake a newer
 abandoned stage for the earlier rollback release.
 
-**Installer behavior decisions:** the Python port preserves coupled fencing,
-maintenance ownership, staging-before-drain and heartbeat-before-release. The
-package layout adds content-addressed source releases, integrity manifests and
-frozen installers. Healthy matching Mac releases are reused rather than silently
-refreshing unpinned dependencies. Every live run recreates the private
+**Installer behavior:** The deployer preserves coupled fencing, maintenance
+ownership, staging-before-drain and heartbeat-before-release. Healthy matching
+Mac releases are reused rather than silently refreshing unpinned dependencies.
+Every live run recreates the private
 `~/Library/Caches/van-compute/{logs,jobs,ssh}` directories; `.DS_Store` files are
 ignored and never transferred. The pinned interpreter and required imports are
 smoke-tested even for `--if-needed`. Missing/broken interpreters or imports cause
@@ -789,10 +779,9 @@ ssh pi@vanpi.lan 'set -eu; /usr/bin/readlink -e /home/pi/van_compute/current; /u
 The dashboard code expects `/home/pi/van_compute/current/van_compute/metrics.py`.
 The owner must perform and verify the live cutover; offline tests do not establish
 that it has happened. Dashboard application, frontend, and service changes deploy
-through `/Users/jacobr/dev/van-dashboard/scripts/deploy.py`, which runs
-`scripts/check_compute_provider.py`. Broad scripts sync still runs the compute
-installer; normal compute deployment only refreshes an active dashboard already
-configured for that canonical package path.
+through `/Users/jacobr/dev/van-dashboard/scripts/deploy.py` (see [Current deployment
+ownership](#current-deployment-ownership)). Normal compute deployment only
+refreshes an active dashboard already configured for that canonical package path.
 
 It deploys, but deliberately does not activate, the example policy for the
 separate live `obd-things` checkout. After reviewing it, activate it only if no
