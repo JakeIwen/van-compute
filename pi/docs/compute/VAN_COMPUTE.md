@@ -335,8 +335,9 @@ DNS, no UDP). Pi jobs still have no network, and an unsandboxed Mac worker
 
 A repo task may declare `"cache": "<name>"` in `.van-compute.json` (lowercase
 letters, digits and hyphens, at most 64 characters). That job's
-`XDG_CACHE_HOME` then points to a persistent directory to avoid repeated
-package-manager downloads; venvs and results stay per job.
+`XDG_CACHE_HOME` then points to a persistent directory instead of a private
+per-job one, to avoid repeated package-manager downloads; venvs and results
+stay per job.
 
 - **Scope.** One cache per worker (Pi broker and Mac worker each keep their
   own), keyed by the job's `source_root` path and the declared name, so the
