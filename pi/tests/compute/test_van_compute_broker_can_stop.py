@@ -262,9 +262,14 @@ class CanStopTests(HangingJobHarness, unittest.TestCase):
 
     def test_service_stop_still_fails_the_job_as_before(self):
         submitted = self.submit_hanging()
+
+        def job_and_descendant_run():
+            self.seen_pids = self.hang_pids()
+            return len(self.seen_pids) >= 2
+
         with mock.patch.object(pi_can_stop, "DEFAULT_TERMINATE_GRACE", 0.5):
             result = self.run_with(
-                lambda _dir=None: QUIET, should_stop=lambda: bool(self.hang_pids())
+                lambda _dir=None: QUIET, should_stop=job_and_descendant_run
             )
         self.assertEqual(result["action"], "executed")
         self.assertFalse(result["ok"])

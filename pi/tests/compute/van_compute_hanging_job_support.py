@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import secrets
 import subprocess
+import sys
 import time
 from unittest import mock
 
@@ -18,6 +19,21 @@ QUIET = CanProbe(False, (), None)
 # Sleeps the non-blocking first cleanup attempt makes on the fake clock.
 FIRST = 21
 HELD = CanProbe(True, ("active-diagnostics-can0.lock",), None)
+_REAL_KILLPG = os.killpg
+
+
+def pi_killpg(group, sig):
+    """`os.killpg` with the Pi's answer for a group that is only zombies.
+
+    A killed descendant stays in the group until init reaps it.  Linux accepts
+    signals to it meanwhile, so the broker polls until the group is gone; macOS
+    says EPERM, which the broker rightly reports as a failed inspection.
+    """
+    try:
+        _REAL_KILLPG(group, sig)
+    except PermissionError:
+        if sys.platform != "darwin":
+            raise
 
 
 class HangingJobHarness(BrokerHarness):
@@ -36,7 +52,9 @@ class HangingJobHarness(BrokerHarness):
         health_reader = keywords.pop("health_reader", lambda: GOOD_HEALTH)
         with mock.patch.object(
             broker, "bubblewrap_self_test", return_value=(True, "test")
-        ), mock.patch.object(broker, "bubblewrap_command", side_effect=self.no_sandbox):
+        ), mock.patch.object(
+            broker, "bubblewrap_command", side_effect=self.no_sandbox
+        ), mock.patch.object(os, "killpg", pi_killpg):
             return broker.run_once(
                 self.args,
                 health_reader=health_reader,
