@@ -100,6 +100,8 @@ def wait4_nohang(process: subprocess.Popen):
 
 
 DEFAULT_TERMINATE_GRACE = 10.0
+# How long a SIGKILLed process may take to go before that is an error.
+DEFAULT_KILL_GRACE = 2.0
 
 
 def _finish_wait(
@@ -245,7 +247,7 @@ def terminate_group(
     error_type: type[RuntimeError],
     host: Host,
     terminate_grace: float = 2.0,
-    kill_grace: float = 2.0,
+    kill_grace: float = DEFAULT_KILL_GRACE,
     clock=time,
 ) -> bool:
     if not exists(group):
