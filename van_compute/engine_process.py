@@ -296,5 +296,7 @@ def terminate_group(
             if not exists(group):
                 return True
             clock.sleep(0.05)
+    if not exists(group):  # it may have gone during the last sleep
+        return True
     label = f" {group}" if host is Host.PI else ""
     raise error_type(f"analysis process group{label} survived SIGKILL")

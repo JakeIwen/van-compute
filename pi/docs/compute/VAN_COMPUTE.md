@@ -1250,7 +1250,9 @@ added 19 fixtures in two new scenarios (`queue_cli_cancel`,
    the Mac waits for the reap (at most `DEFAULT_KILL_GRACE` for the job's own
    process, then it fails) and keeps the job's real outcome; on the Pi a refused
    signal fails the job.
-   Cleanup timing and TERM/KILL grace periods are preserved.
+   Cleanup timing and TERM/KILL grace periods are preserved. Both look once
+   more when the KILL grace ends, so a group that went during the last sleep is
+   not reported as surviving.
 10. **Interruption/failure:** Pi publishes interruption as exit 143. Mac raises
     WorkerShutdown, uploads nothing and leaves its exact-slot lease resumable.
     Pi watchdog failures drop task output and keep telemetry; Mac follows its

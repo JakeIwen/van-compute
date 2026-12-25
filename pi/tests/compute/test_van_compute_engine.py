@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from van_compute import broker, engine, worker
+from van_compute import broker, engine, engine_process, worker
 
 
 class Clock:
@@ -241,6 +241,52 @@ class SharedEngineTests(unittest.TestCase):
                 kill.call_args_list,
                 [mock.call(77, signal.SIGTERM), mock.call(77, signal.SIGKILL)],
             )
+
+    def terminate_probed_group(self, host, *, goes):
+        """Terminate a group that is there until the KILL grace ends.
+
+        It is gone from that moment when `goes`, so only a probe made after the
+        last sleep can see it.  Returns the result (or error) and how long after
+        SIGKILL the last probe came.
+        """
+        clock = Clock()
+        killed = []
+        probes = []
+
+        def killpg(_group, sent):
+            if sent == signal.SIGKILL:
+                killed.append(clock.now)
+            if host is engine.Host.MAC:
+                raise PermissionError(errno.EPERM, "Operation not permitted")
+
+        def exists(_group):
+            probes.append(clock.now)
+            grace_over = killed and clock.now - killed[0] >= engine_process.DEFAULT_KILL_GRACE
+            return not (goes and grace_over)
+
+        with mock.patch.object(engine.os, "killpg", killpg):
+            try:
+                result = engine.terminate_group(
+                    77, exists=exists, error_type=RuntimeError, host=host,
+                    clock=clock, kill_grace=engine_process.DEFAULT_KILL_GRACE,
+                )
+            except RuntimeError as error:
+                result = error
+        return result, probes[-1] - killed[0]
+
+    def test_a_group_that_goes_during_the_last_sleep_is_not_a_survivor(self):
+        for host in engine.Host:
+            with self.subTest(host=host):
+                result, _last_probe = self.terminate_probed_group(host, goes=True)
+                self.assertIs(result, True)
+
+    def test_a_live_group_is_a_survivor_only_after_a_probe_at_the_deadline(self):
+        for host in engine.Host:
+            with self.subTest(host=host):
+                result, last_probe = self.terminate_probed_group(host, goes=False)
+                self.assertIsInstance(result, RuntimeError)
+                self.assertRegex(str(result), "survived SIGKILL")
+                self.assertGreaterEqual(last_probe, engine_process.DEFAULT_KILL_GRACE)
 
     def test_sandbox_interfaces_keep_host_path_and_runtime_mapping(self):
         root = Path("/private/job")
