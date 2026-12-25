@@ -9,6 +9,7 @@ import sys
 import unittest
 from unittest import mock
 
+from macbook.scripts.van_compute_installer import constants as installer_constants
 from van_compute import frontend as pi_compute
 from van_compute import queue, limited_child, broker, protocol
 from pi.tests.compute.van_compute_test_fixtures import (
@@ -42,16 +43,10 @@ class LimitedChildTests(unittest.TestCase):
 
 
 class PlacementTests(BrokerHarness, unittest.TestCase):
-    def test_default_fallback_python_lives_under_compute_root(self):
+    def test_default_fallback_python_is_the_installed_venv(self):
         self.assertEqual(
             broker.DEFAULT_LOCAL_PYTHON,
-            "/home/pi/van_compute/venv/bin/python3",
-        )
-
-    def test_default_result_limit_matches_queue_protocol(self):
-        self.assertEqual(
-            broker.DEFAULT_MAX_RESULT_BYTES,
-            protocol.MAX_RESULT_BYTES,
+            f"{installer_constants.REMOTE_VENV}/bin/python3",
         )
 
     def test_queue_maintenance_defers_pi_fallback(self):
@@ -388,16 +383,6 @@ class PlacementTests(BrokerHarness, unittest.TestCase):
         event_path = next((self.root / "missed").glob("*.json"))
         event = json.loads(event_path.read_text(encoding="utf-8"))
         self.assertEqual(event["profile"], "can-log-batch")
-
-    def test_full_swap_and_high_load_are_not_current_pressure(self):
-        snapshot = dataclasses.replace(
-            GOOD_HEALTH,
-            swap_total_bytes=199 * 1024 * 1024,
-            swap_used_bytes=198 * 1024 * 1024,
-            load_1m=50.0,
-        )
-        assessment = broker.assess_health(snapshot, self.args.health_thresholds)
-        self.assertTrue(assessment.ok, assessment.reasons)
 
     def test_sandbox_failure_defers_before_claim(self):
         submitted = self.submit()

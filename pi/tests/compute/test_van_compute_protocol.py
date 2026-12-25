@@ -3,13 +3,14 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from van_compute import protocol, queue, worker
+from van_compute import broker, protocol, queue, worker
 
 
 class ProtocolTests(unittest.TestCase):
-    def test_shared_result_limit_matches_queue_and_mac_worker(self):
+    def test_shared_result_limit_matches_queue_worker_and_broker(self):
         self.assertEqual(queue.DEFAULT_MAX_RESULT_BYTES, protocol.MAX_RESULT_BYTES)
         self.assertEqual(worker.DEFAULT_MAX_RESULT_BYTES, protocol.MAX_RESULT_BYTES)
+        self.assertEqual(broker.DEFAULT_MAX_RESULT_BYTES, protocol.MAX_RESULT_BYTES)
 
     def test_signal_correlate_cannot_select_capture_mode(self):
         with self.assertRaisesRegex(protocol.ProtocolError, "not allowed"):

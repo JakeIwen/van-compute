@@ -13,6 +13,7 @@ import threading
 import unittest
 from unittest import mock
 
+from macbook.scripts.van_compute_installer import constants as installer_constants
 from van_compute import limited_child, worker
 from pi.tests.compute.van_compute_test_fixtures import worker_config
 
@@ -48,10 +49,10 @@ class FakeRemote:
 
 
 class RemoteQueueProtocolTests(unittest.TestCase):
-    def test_default_remote_cli_uses_compute_owned_root(self):
+    def test_default_remote_cli_is_where_the_installer_puts_it(self):
         self.assertEqual(
             worker.DEFAULT_REMOTE_CLI,
-            "/home/pi/van_compute/scripts/van_compute.py",
+            f"{installer_constants.REMOTE_SCRIPTS}/van_compute.py",
         )
 
     def test_heartbeat_and_claim_send_current_protocol_version(self):

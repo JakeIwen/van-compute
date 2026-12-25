@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from macbook.scripts.van_compute_installer import constants as installer_constants
 from van_compute import upgrade_gate as gate
 
 
@@ -14,10 +15,10 @@ class VanComputeUpgradeGateTests(unittest.TestCase):
     OWNER = "installer-11111111-1111-1111-1111-111111111111"
     OTHER_OWNER = "installer-22222222-2222-2222-2222-222222222222"
 
-    def test_default_public_script_root_is_compute_owned(self):
+    def test_default_public_script_root_is_where_the_installer_puts_it(self):
         self.assertEqual(
             gate.DEFAULT_SCRIPT_ROOT,
-            Path("/home/pi/van_compute/scripts"),
+            Path(installer_constants.REMOTE_SCRIPTS),
         )
 
     def test_active_submitter_scan_includes_only_same_user_supported_commands(self):
