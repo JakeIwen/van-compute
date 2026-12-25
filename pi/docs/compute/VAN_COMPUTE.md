@@ -641,7 +641,8 @@ broker and worker have been validated.
 Upgrades are drain-first. The installer requires the running queue to be empty,
 disables new launches, asks a current persistent scheduler to stop claiming,
 then temporarily fences the public Pi queue CLI. It waits up to 15 seconds for
-an idle worker before forcibly unloading that disabled job, and up to 120
+an idle worker before unloading that disabled job (launchd then allows it its
+`ExitTimeOut`, below under "Stopping the worker"), and up to 120
 seconds for already loaded `van_compute submit` or `pi_compute run` processes.
 It checks every queued or running entry, including hidden submission staging
 directories, before placing the queue in maintenance through package-link
@@ -1160,6 +1161,42 @@ ssh pi@vanpi.lan '/home/pi/van_compute/scripts/van_compute.py available'
 ssh pi@vanpi.lan 'systemctl status van-compute-broker --no-pager'
 ssh pi@vanpi.lan 'journalctl -u van-compute-broker -n 100 --no-pager'
 ```
+
+### Stopping the worker
+
+On SIGTERM (a restart, an unload, a logout) every slot stops its own job, all at
+once, uploads nothing for it and leaves its lease for the restarted slot to
+resume. launchd SIGKILLs the worker once the LaunchAgent's `ExitTimeOut` is up.
+Jobs run in their own process groups, which launchd does not kill with the
+worker, so a kill before the jobs are stopped leaves them running beside their
+resumed copies, with their work directories left behind.
+
+`ExitTimeOut` is therefore the longest the jobs can take to stop, plus clean-up:
+
+| Wait | Seconds | Constant |
+| --- | --- | --- |
+| One process-table sample per slot, one at a time under a shared lock | 10 x 5 | `SCHEDULER_SLOTS`, `PROCESS_TABLE_TIMEOUT` |
+| SIGTERM grace for the job's process | 10 | `DEFAULT_TERMINATE_GRACE` |
+| Reaping that process when macOS refuses the SIGKILL | 2 | `DEFAULT_KILL_GRACE` |
+| SIGTERM, then SIGKILL, for what is left of its group | 2 + 2 | `terminate_remaining_process_group` |
+| Result scrub and work-directory removal, ten jobs at the size limits | 23 | measured 2026-12-25 under background policy |
+| Margin | 23 | the clean-up again |
+
+That makes 112. The first row needs a Mac so loaded that `ps` nearly times out;
+otherwise a job that ignores SIGTERM is gone in about 10 seconds. A deployment
+contract test recomputes the sum, so raising one of these waits past the margin
+fails the suite until the plist follows.
+
+Transfers are left out on purpose. A stop does not interrupt an RPC (90 seconds)
+or a bulk transfer (an hour) already under way, and the worker waits for it, so
+launchd may still kill a worker that is only waiting on the network. No job
+process is alive in that slot by then, launchd kills the worker's `ssh` clients
+with it, and exact-slot recovery resumes the lease; the slot's work directory
+stays behind.
+
+The Pi broker needs no such setting: it runs one job at a time, stops it in at most
+about 14 seconds against systemd's 90-second default `TimeoutStopSec`, and
+`KillMode=control-group` covers the job's processes too.
 
 ## Drop-in agent instructions
 

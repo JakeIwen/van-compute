@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import json
 import os
 from pathlib import Path
@@ -24,7 +25,28 @@ from pi.tests.compute.van_compute_deployment_support import (
     WorkflowInstaller,
 )
 from pi.tests.unit_contract import command_arguments, parse_directives, parse_environment
-from van_compute import protocol
+from van_compute import engine_process, protocol, worker
+
+# Slowest result scrub plus work-directory removal measured for ten jobs at the
+# size limits under macOS background policy; no constant bounds that disk work.
+MEASURED_CLEANUP_SECONDS = 23
+
+
+def longest_job_stop_seconds() -> float:
+    """Longest the worker's own waits can keep a job's process group alive after SIGTERM.
+
+    Slots stop their jobs concurrently, except that each may first have to take
+    one process-table sample, and those run one at a time under a shared lock.
+    """
+    group_grace = inspect.signature(
+        worker.terminate_remaining_process_group
+    ).parameters["grace_seconds"].default
+    return (
+        worker.SCHEDULER_SLOTS * worker.PROCESS_TABLE_TIMEOUT
+        + engine_process.DEFAULT_TERMINATE_GRACE
+        + engine_process.DEFAULT_KILL_GRACE  # reaping a child macOS would not signal
+        + 2 * group_grace  # SIGTERM, then SIGKILL, for what the child left behind
+    )
 
 
 class VanComputeDeploymentTests(DeploymentFixtureMixin, unittest.TestCase):
@@ -191,6 +213,19 @@ class VanComputeDeploymentTests(DeploymentFixtureMixin, unittest.TestCase):
                 DeploymentError, "changed after planning"
             ):
                 installer._verify_release(release, source)
+
+    def test_launchd_waits_out_the_longest_worker_shutdown(self):
+        # Killed any earlier, the worker leaves a job that ignores SIGTERM
+        # running beside the copy its restarted slot resumes.
+        with tempfile.TemporaryDirectory() as directory:
+            installer = self.make_installer(directory)
+            release = installer.paths.release_parent / self.source.mac_version
+            payload = plistlib.loads(installer.build_launchagent(release, self.source))
+        self.assertIn("ExitTimeOut", payload, "launchd's default is 5 seconds")
+        self.assertGreaterEqual(
+            payload["ExitTimeOut"],
+            longest_job_stop_seconds() + MEASURED_CLEANUP_SECONDS,
+        )
 
     def test_launchagent_atomic_replace_stages_on_the_target_filesystem(self):
         with tempfile.TemporaryDirectory() as directory:
