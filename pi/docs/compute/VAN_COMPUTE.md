@@ -1194,11 +1194,13 @@ the original plist, reload the agent from a regular Terminal, and verify a fresh
 10-slot lease on the Pi.
 
 A restart stops the jobs that are running, and their slots run them again from
-the start. Stopping them fits in launchd's exit timeout, so a busy worker can be
-restarted when that repeated work is acceptable. The exception is a job that is
-downloading its inputs or uploading its results: the worker waits for the
-transfer, launchd may kill it after 60 seconds, and the job's work directory then
-stays behind; see "Stopping the worker" below. To avoid both, wait until
+the start. Stopping those jobs is expected to fit in launchd's 60-second exit
+timeout, but the worker's whole exit may not: it can still be transferring inputs
+or results, or closing its SSH connections. If launchd kills it then, no job is
+left running, but the work directory of a job in transfer stays behind; see
+"Stopping the worker" below. So prefer to restart an idle worker, and restart a
+busy one only when the repeated work and a possible leftover directory are
+acceptable. The worker is idle when
 `/home/pi/van_compute/scripts/pi_compute.py list --limit 1000` on the Pi shows no
 running job on an `m4mac` slot (the default limit can hide an older one).
 
@@ -1238,10 +1240,11 @@ that is configurable, not a fixed law: `/sbin/launchd` reads an override from
 `MaxExitTimeOut` or the boot argument `launch_max_exit_timeout=`, and this Mac
 sets no such boot argument. `launchd.plist(5)` does not mention the cap; it says
 zero means infinity and should not be used. With the cap at its default a larger
-value has no effect, so the worker's stop has to fit in 60 seconds.
+value has no effect, so stopping the jobs has to fit in 60 seconds.
 
 With all ten slots busy, stopping the jobs takes at most 21 seconds of configured
-waits, and 44 with the measured clean-up:
+waits, and 44 with the measured clean-up. That is the time until no job is left,
+not until the worker has exited:
 
 | Wait | Seconds | Source |
 | --- | --- | --- |
@@ -1256,7 +1259,10 @@ a shared lock, and a slot checks for the stop again once it holds that lock, so
 slots queued there when the stop comes start no further `ps`. Ten samples in a row
 would take 50 seconds and push the stop past launchd's limit. A slot skipping its
 sample reads its job as empty rather than failing, so the job still counts as
-interrupted. A job that ignores SIGTERM is normally gone in about 10 seconds.
+interrupted. The slot whose `ps` is already running does not check again: if that
+`ps` times out more than 180 seconds into an outage (`PROCESS_TABLE_BLIND_LIMIT`),
+its job is published as failed. A job that ignores SIGTERM is normally gone in
+about 10 seconds.
 
 These sums are not hard maximums. Poll sleeps, scheduling and disk work are
 outside them, and so are the waits for a killed `ps` and for a child whose SIGKILL
@@ -1279,13 +1285,24 @@ The cost of the 60-second timeout is that a stuck worker can delay a restart, a
 logout or a shutdown by up to a minute. A forced shutdown does not wait, so it guarantees nothing
 about containment.
 
-Transfers are left out on purpose, and are the one known case that can pass 60
-seconds. A stop does not interrupt an RPC (90 seconds) or a bulk transfer (an
-hour) already under way, and the worker waits for it, so launchd may still kill a
-worker that is only waiting on the network. No job
-process is alive in that slot by then, launchd kills the worker's `ssh` clients
-with it, and exact-slot recovery resumes the lease; the slot's work directory
-stays behind.
+The worker's own exit can take longer than those 44 seconds, and longer than 60.
+Two things are left out of the sums on purpose, because no job process waits on
+them:
+
+- **Transfers.** A stop does not interrupt an RPC (90 seconds) or a bulk transfer
+  (an hour) already under way, and it does not prevent the next one. While the
+  connection is healthy, a slot preparing a job still downloads its remaining
+  inputs before it sees the stop and launches nothing, and a slot publishing a
+  finished job still uploads its remaining results. The worker waits for all of it.
+- **SSH connections.** Once every slot has finished, the worker closes its four
+  shared connections one after another, each with a 10-second deadline
+  (`RECOVERY_PROBE_TIMEOUT`): up to 40 seconds more if none closes cleanly.
+
+launchd may therefore kill a worker that is only waiting on the network. No job
+process is alive in a slot that is transferring, launchd kills the worker's `ssh`
+clients with it, and exact-slot recovery resumes a lease that was not finished;
+that slot's work directory stays behind. While the connections close, every work
+directory is already gone.
 
 The Pi broker needs no such setting: it runs one job at a time, stops it in at most
 about 14 seconds against systemd's 90-second default `TimeoutStopSec`, and
