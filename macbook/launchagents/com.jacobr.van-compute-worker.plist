@@ -29,11 +29,11 @@
     <key>ThrottleInterval</key>
     <integer>10</integer>
     <!-- launchd SIGKILLs the worker this long after SIGTERM, and a job it had
-         not finished stopping then runs on beside its resumed copy. 66 s is the
-         longest the worker's own waits can take to stop every job, 23 s the
-         measured clean-up of ten maximal jobs, and 23 s is margin. The sum is
-         in VAN_COMPUTE.md ("Stopping the worker"); a deployment-contract test
-         recomputes it from the worker's constants. -->
+         not finished stopping then runs on beside its resumed copy. A budget,
+         not a guarantee: 66 s for the worker's configured waits, 23 s for a
+         measured clean-up of ten jobs at the size limits, 23 s of margin. See
+         "Stopping the worker" in VAN_COMPUTE.md; a deployment-contract test
+         holds it to at least the first two. -->
     <key>ExitTimeOut</key>
     <integer>112</integer>
     <key>Umask</key>

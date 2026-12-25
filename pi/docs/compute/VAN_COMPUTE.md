@@ -641,10 +641,11 @@ broker and worker have been validated.
 Upgrades are drain-first. The installer requires the running queue to be empty,
 disables new launches, asks a current persistent scheduler to stop claiming,
 then temporarily fences the public Pi queue CLI. It waits up to 15 seconds for
-an idle worker before unloading that disabled job, then until launchd no longer
-lists it: at most the `ExitTimeOut` of the installed plist (the template's, when
-that plist has none) plus 10 seconds; see "Stopping the worker" below. A worker
-still listed after that aborts the install before cutover. It then waits up to
+an idle worker before unloading that disabled job, then until launchd confirms
+the service is gone: at most the `ExitTimeOut` of the installed plist (the
+template's, when that plist has none) plus 10 seconds, `launchctl`'s own time
+included; see "Stopping the worker" below. A failed query never counts as gone. A
+worker not confirmed gone by then aborts the install before cutover. It then waits up to
 120 seconds for already loaded `van_compute submit` or `pi_compute run` processes.
 It checks every queued or running entry, including hidden submission staging
 directories, before placing the queue in maintenance through package-link
@@ -653,9 +654,9 @@ replacement and the first new coordinator heartbeat.
 Installer ownership persists across reruns so an interrupted post-protocol
 upgrade resumes forward without releasing another machine's maintenance lease.
 A failure before cutover restores the exact previous CLI and LaunchAgent in that
-order. If launchd refuses to load that LaunchAgent again (it does while the old
-worker is still stopping), the installer warns that the worker was not loaded and
-prints the command that loads it. Once package replacement begins, an incompatible previous worker is never
+order. If the old LaunchAgent cannot be enabled or loaded again (launchd refuses
+while the old worker is still stopping), the installer says so, with what launchd
+still lists, and prints the commands that restore it. Once package replacement begins, an incompatible previous worker is never
 restarted: the queue remains fenced in maintenance and the supported recovery is
 to rerun the same installer command until it validates the broker, worker, and
 fresh heartbeat. `--if-needed` never skips active maintenance or an upgrade-owner
@@ -732,6 +733,46 @@ test -n "$PREVIOUS_PI_RELEASE"
 "$PREVIOUS_MAC_RELEASE/venv/bin/python" \
   "$PREVIOUS_MAC_RELEASE/app/macbook/scripts/install_van_compute_worker.py"
 ```
+
+A release whose LaunchAgent template sets no `ExitTimeOut` brings two hazards:
+
+- Its plist gives the worker launchd's default 5 seconds again, so restarting
+  the rolled-back worker can once more leave a job that ignores SIGTERM running
+  beside its resumed copy.
+- Its installer does not wait for a slow worker to exit. It can stop before
+  cutover with `the previous worker could not be unloaded safely`, fail to load
+  that worker again without saying so, and leave the Mac with no worker once
+  launchd drops the old one.
+
+**Only for that message**, and only when the installer printed no warning that
+the Pi protocol upgrade began or that the queue remains in maintenance, first
+confirm that maintenance is inactive and wait until launchd has dropped the worker:
+
+```zsh
+ssh pi@vanpi.lan '/home/pi/van_compute/scripts/van_compute.py maintenance status'
+launchctl print "gui/$(id -u)/com.jacobr.van-compute-worker" >/dev/null 2>&1; echo $?
+```
+
+Repeat the second command until it prints 113, "Could not find specified service".
+Zero means the worker is still listed, and any other status proves nothing. If it
+stays 0 for more than two minutes, launchd never accepted the unload: leave the
+worker loaded and find out why. Once it prints 113, either run the rollback above
+again, or restore service with the plist that is still installed:
+
+```zsh
+launchctl enable "gui/$(id -u)/com.jacobr.van-compute-worker"
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.jacobr.van-compute-worker.plist"
+```
+
+Either way, finish by checking for a fresh `m4mac` heartbeat (a small
+`age_seconds`, falling back towards zero on a second run):
+
+```zsh
+ssh pi@vanpi.lan '/home/pi/van_compute/scripts/van_compute.py available'
+```
+
+A failure after cutover started needs the forward recovery above, never a manual
+bootstrap: the installed plist may name a worker the Pi no longer speaks to.
 
 The first package deployment may follow an older worker release without a frozen
 Python deployer. Never run that old shell installer: it deletes a file in the
@@ -1175,9 +1216,9 @@ Jobs run in their own process groups, which launchd does not kill with the
 worker, so a kill before the jobs are stopped leaves them running beside their
 resumed copies, with their work directories left behind.
 
-`ExitTimeOut` is therefore the longest the jobs can take to stop, plus clean-up:
+`ExitTimeOut` is a budget for stopping the jobs and cleaning up:
 
-| Wait | Seconds | Constant |
+| Wait | Seconds | Source |
 | --- | --- | --- |
 | One process-table sample per slot, one at a time under a shared lock | 10 x 5 | `SCHEDULER_SLOTS`, `PROCESS_TABLE_TIMEOUT` |
 | SIGTERM grace for the job's process | 10 | `DEFAULT_TERMINATE_GRACE` |
@@ -1186,10 +1227,19 @@ resumed copies, with their work directories left behind.
 | Result scrub and work-directory removal, ten jobs at the size limits | 23 | measured 2026-12-25 under background policy |
 | Margin | 23 | the clean-up again |
 
-That makes 112. The first row needs a Mac so loaded that `ps` nearly times out;
-otherwise a job that ignores SIGTERM is gone in about 10 seconds. A deployment
-contract test recomputes the sum, so raising one of these waits past the margin
-fails the suite until the plist follows.
+That makes 112. A job that ignores SIGTERM is normally gone in about 10 seconds.
+The first row needs ten `ps` runs that each succeed just short of their timeout;
+real timeouts normally put every slot on a shared backoff instead.
+
+It is not a hard maximum. Poll sleeps, scheduling and disk work are outside the
+sum, and so is the wait for a child whose SIGKILL macOS accepted, which has no
+limit. The clean-up is one measurement, not a bound. The deployment-contract test
+requires only the 89 seconds above the margin, and it reads the named constants
+and defaults: an override passed at a call site would escape it.
+
+The cost is that a stuck worker can delay a restart, a logout or a shutdown by
+nearly two minutes. A forced shutdown does not wait, so it guarantees nothing
+about containment.
 
 Transfers are left out on purpose. A stop does not interrupt an RPC (90 seconds)
 or a bulk transfer (an hour) already under way, and the worker waits for it, so

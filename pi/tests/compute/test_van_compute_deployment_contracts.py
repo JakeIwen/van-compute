@@ -32,8 +32,8 @@ from van_compute import engine_process, protocol, worker
 MEASURED_CLEANUP_SECONDS = 23
 
 
-def longest_job_stop_seconds() -> float:
-    """Longest the worker's own waits can keep a job's process group alive after SIGTERM.
+def configured_job_stop_seconds() -> float:
+    """The worker's configured waits between SIGTERM and the end of its last job.
 
     Slots stop their jobs concurrently, except that each may first have to take
     one process-table sample, and those run one at a time under a shared lock.
@@ -214,7 +214,7 @@ class VanComputeDeploymentTests(DeploymentFixtureMixin, unittest.TestCase):
             ):
                 installer._verify_release(release, source)
 
-    def test_launchd_waits_out_the_longest_worker_shutdown(self):
+    def test_launchd_waits_out_the_worker_shutdown_budget(self):
         # Killed any earlier, the worker leaves a job that ignores SIGTERM
         # running beside the copy its restarted slot resumes.
         with tempfile.TemporaryDirectory() as directory:
@@ -224,7 +224,7 @@ class VanComputeDeploymentTests(DeploymentFixtureMixin, unittest.TestCase):
         self.assertIn("ExitTimeOut", payload, "launchd's default is 5 seconds")
         self.assertGreaterEqual(
             payload["ExitTimeOut"],
-            longest_job_stop_seconds() + MEASURED_CLEANUP_SECONDS,
+            configured_job_stop_seconds() + MEASURED_CLEANUP_SECONDS,
         )
 
     def test_launchagent_atomic_replace_stages_on_the_target_filesystem(self):
