@@ -241,9 +241,10 @@ class VanComputeDeploymentTests(DeploymentFixtureMixin, unittest.TestCase):
 
     def test_the_exit_timeout_is_launchds_cap_and_fits_the_worst_stop(self):
         # As far as configured waits go: with every slot busy, jobs that ignore
-        # SIGTERM and the measured clean-up, the worker still ends within the
-        # time launchd really gives. A later kill could leave a job running
-        # beside the copy its restarted slot resumes.
+        # SIGTERM and the measured clean-up, every job is stopped and removed
+        # within the time launchd really gives. A kill before that could leave a
+        # job running beside the copy its restarted slot resumes. Transfers and
+        # closing the SSH connections can keep the worker itself up for longer.
         allowed = self.launchagent_exit_timeout()
         self.assertEqual(
             allowed, LAUNCHD_MAX_EXIT_SECONDS,

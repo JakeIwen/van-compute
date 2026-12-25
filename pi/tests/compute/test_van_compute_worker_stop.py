@@ -136,6 +136,15 @@ class OverLimitOutputTests(unittest.TestCase):
         self.base = Path(temporary.name).resolve()
         self.ready = self.base / "ready"
         self.remote = RecordingRemote()
+        self.scrubbed_bytes = []  # size of the whole result at each scrub
+
+    def scrub(self, result_root, **keywords):
+        self.scrubbed_bytes.append(
+            sum(path.stat().st_size for path in result_root.rglob("*") if path.is_file())
+        )
+        self.real_scrub(result_root, **keywords)
+
+    real_scrub = staticmethod(worker.scrub_private_paths)
 
     def run_job(self, *, seconds, stop):
         tool = self.base / "source" / "tools" / "can_capture_summary.py"
@@ -160,6 +169,8 @@ class OverLimitOutputTests(unittest.TestCase):
             return_value=(self.base / "source", [capture], [None]),
         ), mock.patch.object(
             worker, "process_group_resources", return_value=(0, 1)
+        ), mock.patch.object(
+            worker, "scrub_private_paths", self.scrub
         ), contextlib.redirect_stderr(io.StringIO()):
             worker.run_claimed_job(
                 worker_config(
@@ -182,12 +193,18 @@ class OverLimitOutputTests(unittest.TestCase):
             self.run_job(seconds=STUCK_SECONDS, stop=stop)
         # Neither an upload nor a finish: the lease stays with this slot.
         self.assertEqual((self.remote.uploads, self.remote.finished), ({}, []))
+        # A scrub reads whole files, and nothing bounded this output.
+        self.assertEqual(self.scrubbed_bytes, [])
 
     def test_a_finished_job_over_the_limit_is_published_as_failed(self):
         self.run_job(seconds=0, stop=threading.Event())
         self.assertEqual(self.remote.finished, [70])
         execution = json.loads(self.remote.uploads["execution.json"])
         self.assertIn("total result limit", execution["worker_error"])
+        # Only the small failure record that replaced the output was read: a
+        # later check also rejects the size, but after the scrub.
+        self.assertTrue(self.scrubbed_bytes)
+        self.assertLess(max(self.scrubbed_bytes), MAX_RESULT_BYTES)
 
 
 if __name__ == "__main__":
