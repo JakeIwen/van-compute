@@ -1309,6 +1309,31 @@ def validate_raw_result_bytes(result_root: Path, maximum_result_bytes: int) -> N
             raise WorkerError("job results exceed the total result limit")
 
 
+def screen_raw_results(
+    outcome: AnalysisOutcome,
+    result_root: Path,
+    maximum_result_bytes: int,
+    *,
+    datasets: Mapping[str, Path],
+    job_root: Path,
+    task_cache_root: Path | None,
+) -> None:
+    """Bound, then scrub, child output that may be published.
+
+    An interrupted job's output is discarded and its lease left resumable. An
+    error about that partial output would publish the job as failed instead.
+    """
+    if outcome.interrupted:
+        return
+    validate_raw_result_bytes(result_root, maximum_result_bytes)
+    scrub_private_paths(
+        result_root,
+        datasets=datasets,
+        job_root=job_root,
+        task_cache_root=task_cache_root,
+    )
+
+
 def job_environment(
     manifest: Mapping[str, object],
     *,
@@ -1480,9 +1505,10 @@ def execute_job(
     (result_root / "execution.json").write_text(
         json.dumps(execution, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
-    validate_raw_result_bytes(result_root, maximum_file_size)
-    scrub_private_paths(
+    screen_raw_results(
+        outcome,
         result_root,
+        maximum_file_size,
         datasets=datasets,
         job_root=job_root,
         task_cache_root=None if task_cache_store is None else task_cache_store.root,

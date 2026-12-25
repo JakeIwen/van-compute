@@ -29,6 +29,7 @@ from van_compute import engine_process, protocol, worker
 
 # Slowest result scrub plus work-directory removal measured for ten jobs at the
 # size limits under macOS background policy; no constant bounds that disk work.
+# A stopped job skips the scrub, so this errs on the long side.
 MEASURED_CLEANUP_SECONDS = 23
 
 # launchd cuts longer positive ExitTimeOut values in this Mac's login (`gui`)

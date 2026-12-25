@@ -1249,7 +1249,7 @@ waits, and 44 with the measured clean-up:
 | SIGTERM grace for the job's process | 10 | `DEFAULT_TERMINATE_GRACE` |
 | Reaping that process when macOS refuses the SIGKILL | 2 | `DEFAULT_KILL_GRACE` |
 | SIGTERM, then SIGKILL, for what is left of its group | 2 + 2 | `terminate_remaining_process_group` |
-| Result scrub and work-directory removal, ten jobs at the size limits | 23 | measured 2026-12-25 under background policy |
+| Work-directory removal, ten jobs at the size limits (the measurement included a result scrub, which a stopped job skips) | 23 | measured 2026-12-25 under background policy |
 
 The sample counts once, not once per slot. Slots take samples one at a time under
 a shared lock, and a slot checks for the stop again once it holds that lock, so
@@ -1271,14 +1271,18 @@ read the named constants and defaults: an override passed at a call site would
 escape them. `test_van_compute_worker_stop.py` checks that no sample starts after a
 stop while all ten slots are queued.
 
-The cost is that a stuck worker can delay a restart, a logout or a shutdown by
-up to a minute. A forced shutdown does not wait, so it guarantees nothing
+A stopped job's partial output is neither checked against the result limits nor
+scrubbed, only deleted: an error about it would publish the job as failed instead
+of leaving its lease to resume.
+
+The cost of the 60-second timeout is that a stuck worker can delay a restart, a
+logout or a shutdown by up to a minute. A forced shutdown does not wait, so it guarantees nothing
 about containment.
 
 Transfers are left out on purpose, and are the one known case that can pass 60
-seconds. A stop does not interrupt an RPC (90 seconds)
-or a bulk transfer (an hour) already under way, and the worker waits for it, so
-launchd may still kill a worker that is only waiting on the network. No job
+seconds. A stop does not interrupt an RPC (90 seconds) or a bulk transfer (an
+hour) already under way, and the worker waits for it, so launchd may still kill a
+worker that is only waiting on the network. No job
 process is alive in that slot by then, launchd kills the worker's `ssh` clients
 with it, and exact-slot recovery resumes the lease; the slot's work directory
 stays behind.
