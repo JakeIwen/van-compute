@@ -20,7 +20,6 @@ from dataclasses import asdict, dataclass
 import datetime as dt
 import fcntl
 from functools import lru_cache
-import inspect
 import json
 import math
 import os
@@ -452,13 +451,6 @@ def recover_stale_remote_jobs(
             )
             recovered.append(path.name)
     return recovered
-
-
-def queue_supports_lease_tokens() -> bool:
-    return all(
-        "lease_token" in inspect.signature(function).parameters
-        for function in (queue.require_running_job, queue.put_result, queue.worker_finish)
-    )
 
 
 def _require_local_job(root: Path, job_id: str, lease_token: str):
@@ -1407,12 +1399,11 @@ def run_once(
     running = _running_local_job(root)
     recovered: list[str] = []
     if running is None:
-        if queue_supports_lease_tokens():
-            recovered = recover_stale_remote_jobs(
-                root,
-                stale_age=args.stale_running_age,
-                now=now,
-            )
+        recovered = recover_stale_remote_jobs(
+            root,
+            stale_age=args.stale_running_age,
+            now=now,
+        )
         remotes = fresh_remote_workers(root, args.remote_max_age, now=now)
         if remotes:
             return {

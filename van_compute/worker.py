@@ -415,13 +415,8 @@ class RemoteQueue:
     def _invalidate_transport_if_unhealthy(self, deadline: float) -> None:
         if self.multiplexer is None:
             return
-        check = getattr(self.multiplexer, "invalidate_if_unhealthy", None)
-        if check is None:
-            # Preserve compatibility for injected multiplexers without health checks.
-            self._invalidate_transport(deadline)
-            return
         try:
-            check(deadline)
+            self.multiplexer.invalidate_if_unhealthy(deadline)
         except (OSError, subprocess.SubprocessError):
             pass
 

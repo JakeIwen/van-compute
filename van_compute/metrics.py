@@ -20,11 +20,11 @@ from van_compute import job_states
 
 DEFAULT_QUEUE_ROOT = Path("/home/pi/dev/obd-things/tmp/compute")
 # Keep telemetry readable if a queue protocol rollout is interrupted. A unit
-# test pins this value to van_compute_protocol.WORKER_PROTOCOL_VERSION.
+# test pins this value to protocol.WORKER_PROTOCOL_VERSION.
 WORKER_PROTOCOL_VERSION = 2
 STATE_DIRECTORIES = job_states.METRICS_STATES
 JOB_ID_RE = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}")
-# Keep task queries aligned with van_compute_protocol._NAME_RE without
+# Keep task queries aligned with protocol._NAME_RE without
 # importing the executable protocol surface into the read-only metrics reader.
 TASK_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 MAX_JSON_BYTES = 2 * 1024 * 1024

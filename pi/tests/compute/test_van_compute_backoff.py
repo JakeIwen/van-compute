@@ -34,6 +34,9 @@ class FakeMultiplexer:
         self.invalidations += 1
         self.deadlines.append(deadline)
 
+    def invalidate_if_unhealthy(self, deadline=None):
+        self.invalidate(deadline)
+
 
 class BackoffTests(unittest.TestCase):
     def test_default_sequence_cap_reset_and_stale_completions(self):
