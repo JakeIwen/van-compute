@@ -38,6 +38,7 @@ class HangingJobHarness(BrokerHarness):
         self.token = f"--hang={secrets.token_hex(8)}"
         self.seen_pids = []
         self.job_groups = set()  # recorded by hang_pids
+        self.addCleanup(self.kill_survivors)
 
     def monitor(self, probe):
         return HealthMonitor(
@@ -113,9 +114,21 @@ class HangingJobHarness(BrokerHarness):
                 except ProcessLookupError:
                     break
                 if time.monotonic() > deadline:
-                    os.kill(pid, 9)
                     self.fail(f"process {pid} survived")
                 time.sleep(0.05)
+
+    def kill_survivors(self):
+        """However the test ended, leave none of this job's processes running."""
+        deadline = time.monotonic() + 5
+        while pids := self.hang_pids():  # only processes carrying this test's token
+            if time.monotonic() > deadline:
+                self.fail(f"could not kill {pids}")
+            for pid in pids:
+                try:
+                    os.kill(pid, 9)
+                except ProcessLookupError:
+                    pass
+            time.sleep(0.05)
 
     @staticmethod
     def kill_group(group):
