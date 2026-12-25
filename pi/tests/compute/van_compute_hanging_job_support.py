@@ -32,13 +32,46 @@ def group_states(group):
     return [row[1] for row in rows if int(row[0]) == group]
 
 
-class HangingJobHarness(BrokerHarness):
-    def setUp(self):
-        super().setUp()
+class TokenProcesses:
+    """Find and always clean up the processes whose command carries a test's token."""
+
+    def track_processes(self):
         self.token = f"--hang={secrets.token_hex(8)}"
-        self.seen_pids = []
         self.job_groups = set()  # recorded by hang_pids
         self.addCleanup(self.kill_survivors)
+
+    def hang_pids(self):
+        """Pids of the job and its descendant (both carry the token)."""
+        listing = subprocess.run(
+            ["ps", "-axo", "pid=,pgid=,command="], capture_output=True, text=True
+        ).stdout
+        rows = [
+            line.split(None, 2)
+            for line in listing.splitlines()
+            if self.token in line and "ps -axo" not in line
+        ]
+        self.job_groups.update(int(group) for _pid, group, _command in rows)
+        return [int(pid) for pid, _group, _command in rows]
+
+    def kill_survivors(self):
+        """However the test ended, leave none of this job's processes running."""
+        deadline = time.monotonic() + 5
+        while pids := self.hang_pids():  # only processes carrying this test's token
+            if time.monotonic() > deadline:
+                self.fail(f"could not kill {pids}")
+            for pid in pids:
+                try:
+                    os.kill(pid, 9)
+                except ProcessLookupError:
+                    pass
+            time.sleep(0.05)
+
+
+class HangingJobHarness(TokenProcesses, BrokerHarness):
+    def setUp(self):
+        super().setUp()
+        self.track_processes()
+        self.seen_pids = []
 
     def monitor(self, probe):
         return HealthMonitor(
@@ -92,19 +125,6 @@ class HangingJobHarness(BrokerHarness):
     def submit_hanging(self):
         return self.submit(arguments=[self.token])
 
-    def hang_pids(self):
-        """Pids of the job and its descendant (both carry the token)."""
-        listing = subprocess.run(
-            ["ps", "-axo", "pid=,pgid=,command="], capture_output=True, text=True
-        ).stdout
-        rows = [
-            line.split(None, 2)
-            for line in listing.splitlines()
-            if self.token in line and "ps -axo" not in line
-        ]
-        self.job_groups.update(int(group) for _pid, group, _command in rows)
-        return [int(pid) for pid, _group, _command in rows]
-
     def assert_gone(self, pids):
         deadline = time.monotonic() + 3
         for pid in pids:
@@ -116,19 +136,6 @@ class HangingJobHarness(BrokerHarness):
                 if time.monotonic() > deadline:
                     self.fail(f"process {pid} survived")
                 time.sleep(0.05)
-
-    def kill_survivors(self):
-        """However the test ended, leave none of this job's processes running."""
-        deadline = time.monotonic() + 5
-        while pids := self.hang_pids():  # only processes carrying this test's token
-            if time.monotonic() > deadline:
-                self.fail(f"could not kill {pids}")
-            for pid in pids:
-                try:
-                    os.kill(pid, 9)
-                except ProcessLookupError:
-                    pass
-            time.sleep(0.05)
 
     @staticmethod
     def kill_group(group):
