@@ -8,7 +8,8 @@
   `models.py` owns deployment records and `runners.py` owns local SSH/SCP adapters
   and the background helper-process seam; `sandbox_cache.py` and `sandbox_proxy.py`
   hold the sandbox cache and registry-proxy probes; `worker_unload.py` owns unloading
-  the previous LaunchAgent and the bounded wait until launchd has let go of it.
+  the worker's LaunchAgent and the bounded wait until launchd confirms it is gone,
+  which `live_check_job_cancel.py` shares.
 - `macbook/scripts/live_check_job_cancel.py`: post-deploy live check of job cancellation on the real hosts (queued, Mac-running and Pi-running cancels; drains and always restores the Mac worker). Run by hand after a deploy, never by the suite; `--dry-run` prints the plan.
 - `macbook/launchagents/`: worker LaunchAgent template.
 - `pi/tests/compute/`: self-contained compute and deployment regression suites; `pi/tests/compute/van_compute_test_fixtures.py` and the `van_compute_*_support.py` modules (deployment, metrics, hanging broker job) hold shared fixtures.

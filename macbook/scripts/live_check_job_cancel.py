@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import signal
 import subprocess
@@ -29,12 +30,17 @@ import sys
 import time
 from typing import Callable, Iterable, Sequence
 
+from van_compute_installer.worker_unload import (
+    service_state, unload_and_wait, unload_bound_seconds, wait_until_unloaded,
+)
+
 PI_HOST = "vanpi"
 PI_COMPUTE = "/home/pi/van_compute/scripts/pi_compute.py"
 QUEUE_CLI = "/home/pi/van_compute/scripts/van_compute.py"
 QUEUE_ROOT = "/home/pi/dev/obd-things/tmp/compute"
 LABEL = "com.jacobr.van-compute-worker"
 PLIST = Path.home() / "Library/LaunchAgents" / f"{LABEL}.plist"
+PLIST_TEMPLATE = Path(__file__).resolve().parents[1] / "launchagents" / f"{LABEL}.plist"
 WORKER_LOG = Path.home() / "Library/Caches/van-compute/logs/worker.stderr.log"
 MAC_BASE = "m4mac"
 PI_WORKER = "vanpi-local.00"
@@ -341,6 +347,15 @@ def stage_pi(report: Report, deadline: Deadline) -> dict:
 # -- the Mac worker transaction ------------------------------------------------------
 
 
+def unload_bound() -> int:
+    return unload_bound_seconds(
+        *(plistlib.loads(path.read_bytes()) for path in (PLIST, PLIST_TEMPLATE)))
+
+
+def launchctl(command: Sequence[str], timeout: float) -> subprocess.CompletedProcess:
+    return run(command, timeout)
+
+
 class MacWorkerOutage:
     """Stop the Mac worker the way the installer drains it; always restore it."""
 
@@ -351,17 +366,21 @@ class MacWorkerOutage:
         self.heartbeat_seconds = heartbeat_seconds
         # Stays True until restoration has succeeded, so a failed attempt can be retried.
         self.stopped = False
+        # Seconds the service may still take to go, from just before bootout is
+        # asked for until launchd confirms it gone.
+        self.unloading: int | None = None
         self.unknown: list[str] = []
 
     def manual_restore_commands(self) -> list[str]:
         return [
+            f"launchctl print {self.domain}   # if it was being stopped, wait until it could not find the service",
             f"launchctl enable {self.domain}",
             f"launchctl bootstrap gui/{self.uid} {PLIST}",
             f"ssh {PI_HOST} {QUEUE_CLI} available   # expect a {MAC_BASE} entry with a small age_seconds",
         ]
 
     def _loaded(self) -> bool:
-        return run(["/bin/launchctl", "print", self.domain]).returncode == 0
+        return service_state(launchctl, self.domain) is not None
 
     def _mac_busy(self) -> bool:
         entries = listing()
@@ -374,6 +393,7 @@ class MacWorkerOutage:
         """False when Mac work appeared: restored, and the stage is skipped."""
         if self._mac_busy():
             return False
+        bound = unload_bound()  # an unreadable plist must stop this before the worker is
         self.stopped = True
         run(["/bin/launchctl", "disable", self.domain])
         run(["/bin/launchctl", "kill", "SIGUSR1", self.domain])
@@ -384,8 +404,26 @@ class MacWorkerOutage:
             time.sleep(0.5)
         if self._mac_busy():
             return False
-        run(["/bin/launchctl", "bootout", self.domain])
+        self.unloading = bound
+        unload_and_wait(
+            launchctl, self.domain, bound, sleep=time.sleep, monotonic=time.monotonic)
+        self.unloading = None
         return not self._mac_busy()
+
+    def _finish_unload(self) -> None:
+        """Let an unload that was interrupted or ran late end: launchd lists the
+        service until then, and would drop it after `_reload` found it loaded."""
+        if self.unloading is None:
+            return
+        try:
+            wait_until_unloaded(
+                launchctl, self.domain, self.unloading,
+                sleep=time.sleep, monotonic=time.monotonic)
+        except Exception as exc:
+            # Refused, or never asked for: it is still loaded, and only a new
+            # heartbeat shows whether it runs.
+            print(f"unload unconfirmed: {exc}", file=sys.stderr)
+        self.unloading = None
 
     def _launchctl(self, failures: list[str], *args: str) -> bool:
         try:
@@ -412,7 +450,8 @@ class MacWorkerOutage:
     def restore(self) -> dict:
         if not self.stopped:
             return {"restored": "not stopped"}
-        began = time.monotonic()
+        self._finish_unload()
+        began = time.monotonic()  # after the wait: a stopping worker's last heartbeat is not proof
         failures: list[str] = []
         for attempt in range(3):
             failures.clear()
@@ -520,7 +559,7 @@ PLAN = (
     "queued: run --wait 0 --cancel-on-timeout; expect exit 4, cancelled_from queued",
     "mac: submit, wait for an m4mac slot and its launch line, check its pgid, cancel, expect the group gone, "
     "LeaseLost logged, still cancelled after the 300 s stale age",
-    "pi: exhaustive read-only queue listing; drain (disable, SIGUSR1, poll), bootout; "
+    "pi: exhaustive read-only queue listing; drain (disable, SIGUSR1, poll), bootout, wait until launchd has dropped it; "
     "submit, wait for vanpi-local.00, check pgid and leader start, cancel, wait exits 4, "
     "group gone; restore the worker and require a fresh heartbeat on every exit",
 )

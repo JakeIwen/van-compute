@@ -5,9 +5,11 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import plistlib
 import signal
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -16,7 +18,9 @@ spec = importlib.util.spec_from_file_location("live_check_job_cancel", SCRIPT)
 live = importlib.util.module_from_spec(spec)
 # Registered first: dataclasses look up their module while the class is built.
 sys.modules[spec.name] = live
-spec.loader.exec_module(live)
+# Run by hand, Python puts the script's own folder first; it imports the installer from there.
+with mock.patch.object(sys, "path", [str(SCRIPT.parent), *sys.path]):
+    spec.loader.exec_module(live)
 
 JOB = "20261116T010000Z-0000abcd"
 
@@ -96,7 +100,7 @@ class FakeHosts:
         verb = command[1]
         self.launchctl.append(verb)
         if verb == "print":
-            return done(0 if self.loaded else 1)
+            return done(0 if self.loaded else 113)
         if verb in ("kill", "bootout"):
             self.loaded = False
             if verb == "kill" and self.entries_after_kill is not None:
@@ -126,6 +130,7 @@ class FakeHosts:
             mock.patch.object(live, "status", lambda job: {"state": "running"}),
             mock.patch.object(live, "pi_json", self.pi_json),
             mock.patch.object(live.time, "sleep", lambda _seconds: None),
+            mock.patch.object(live, "unload_bound", lambda: 20),
             mock.patch.object(live, "MAC_BASE", "m4mac"),
         ]
 
@@ -140,6 +145,102 @@ class FakeHosts:
             if pi_stage:
                 stack.enter_context(mock.patch.object(live, "stage_pi", pi_stage))
             return report, live.stage_pi_transaction(report, live.Deadline(600), outage)
+
+
+class SlowUnloadHosts(FakeHosts):
+    """launchd drops the service `seconds` after bootout, on a fake clock."""
+
+    def __init__(self, seconds, *, bootout_code=36, interrupt=False, **options):
+        super().__init__(**options)
+        self.now = 0.0
+        self.seconds = seconds
+        self.bootout_code = bootout_code
+        self.interrupt = interrupt
+        self.gone_at = None
+        self.loaded_at_bootstrap = None
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def run(self, command, timeout=60):
+        verb = command[1]
+        if self.gone_at is not None and self.now >= self.gone_at:
+            self.loaded, self.gone_at = False, None
+        if verb == "kill":  # an idle worker blocked in an RPC ignores the drain
+            self.launchctl.append(verb)
+            return done()
+        if verb == "bootout":
+            self.launchctl.append(verb)
+            if self.bootout_code in (0, 36):
+                self.gone_at = self.now + self.seconds
+            if self.interrupt:
+                signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
+            return done(self.bootout_code)
+        if verb == "bootstrap":
+            self.loaded_at_bootstrap = self.loaded
+        return super().run(command, timeout)
+
+    def patches(self):
+        return [
+            *super().patches(),
+            mock.patch.object(live.time, "sleep", self.sleep),
+            mock.patch.object(live.time, "monotonic", lambda: self.now),
+        ]
+
+
+class LiveCheckSlowUnloadTests(unittest.TestCase):
+    def test_the_pi_stage_starts_only_once_the_worker_is_gone(self):
+        hosts = SlowUnloadHosts(12)
+        seen = []
+        _report, result = hosts.transaction(
+            lambda r, d: seen.append(hosts.loaded) or {"ok": True})
+        self.assertEqual(seen, [False])
+        self.assertIs(result["restored"], True)
+
+    def test_an_interrupted_unload_is_waited_out_before_the_worker_is_loaded_again(self):
+        hosts = SlowUnloadHosts(12, interrupt=True)
+        with self.assertRaises(KeyboardInterrupt):
+            hosts.transaction(lambda r, d: self.fail("the stage must not run"))
+        self.assertEqual(hosts.launchctl.count("bootstrap"), 1)
+        self.assertIs(hosts.loaded_at_bootstrap, False)
+        self.assertIs(hosts.loaded, True)
+
+    def test_an_unload_that_outlasts_its_bound_is_still_waited_out(self):
+        hosts = SlowUnloadHosts(30)  # the bound is 20
+        with self.assertRaisesRegex(Exception, "did not exit in 20 seconds"):
+            hosts.transaction(lambda r, d: self.fail("the stage must not run"))
+        self.assertIs(hosts.loaded_at_bootstrap, False)
+        self.assertIs(hosts.loaded, True)
+
+    def test_a_refused_unload_keeps_the_loaded_worker(self):
+        hosts = SlowUnloadHosts(12, bootout_code=5)
+        with self.assertRaisesRegex(Exception, "could not be unloaded safely"):
+            hosts.transaction(lambda r, d: self.fail("the stage must not run"))
+        self.assertIs(hosts.loaded, True)
+        self.assertEqual(hosts.launchctl[-1], "print")
+        self.assertNotIn("bootstrap", hosts.launchctl)
+
+    def test_an_unreadable_plist_stops_the_check_before_the_worker_is_touched(self):
+        hosts = FakeHosts()
+        patches = hosts.patches()
+        with mock.patch.object(hosts, "patches", lambda: [
+            *patches, mock.patch.object(live, "unload_bound", side_effect=OSError("no plist")),
+        ]), self.assertRaisesRegex(OSError, "no plist"):
+            hosts.transaction()
+        self.assertEqual(hosts.launchctl, [])
+
+    def test_the_bound_comes_from_the_installed_plist(self):
+        with tempfile.TemporaryDirectory() as directory:
+            installed = Path(directory) / "agent.plist"
+            installed.write_bytes(plistlib.dumps({"ExitTimeOut": 40}))
+            with mock.patch.object(live, "PLIST", installed):
+                self.assertEqual(live.unload_bound(), 50)
+
+    def test_the_script_imports_the_shared_wait_when_run_by_hand(self):
+        ran = subprocess.run(
+            [sys.executable, "-B", str(SCRIPT), "--dry-run"],
+            capture_output=True, text=True, timeout=30, check=False)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
 
 
 class LiveCheckRestorationTests(unittest.TestCase):
