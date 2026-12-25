@@ -1,5 +1,6 @@
 from pathlib import Path
 from types import SimpleNamespace
+import errno
 import signal
 import subprocess
 import sys
@@ -141,6 +142,59 @@ class SharedEngineTests(unittest.TestCase):
                 should_stop=lambda: next(stops), terminate_grace=grace,
             )
         self.assertEqual(reads, [1])
+
+    def refuse(self, refused):
+        def killpg(_group, sent):
+            if sent == refused:
+                raise PermissionError(errno.EPERM, "Operation not permitted")
+
+        return mock.patch.object(engine.os, "killpg", side_effect=killpg)
+
+    def test_a_refused_group_signal_still_fails_off_the_mac(self):
+        stopped = dict(poll=lambda _p: None, should_stop=lambda: True)
+        limited = dict(poll=lambda _p: None, free_space_reader=lambda _path: 1)
+        for label, refused, overrides in (
+            ("resource limit", signal.SIGKILL, limited),
+            ("terminate", signal.SIGTERM, stopped),
+            ("kill after the grace", signal.SIGKILL, stopped),
+        ):
+            with self.subTest(label), self.refuse(refused), self.assertRaises(
+                PermissionError
+            ):
+                self.wait(engine.Host.PI, **overrides)
+        with self.refuse(signal.SIGTERM), self.assertRaises(PermissionError):
+            engine.terminate_group(
+                77, exists=lambda _p: True, error_type=RuntimeError,
+                host=engine.Host.PI, clock=Clock(),
+            )
+
+    def test_an_accepted_sigkill_is_reaped_once_without_a_poll_or_sleep(self):
+        for host in engine.Host:
+            for label, overrides in (
+                ("resource limit", {"free_space_reader": lambda _path: 1}),
+                ("kill after the grace", {"should_stop": lambda: True}),
+            ):
+                with self.subTest(host=host, label=label):
+                    clock = Clock()
+                    events = []
+
+                    def poll(_process, clock=clock, events=events):
+                        events.append(("poll", clock.now))
+
+                    def killpg(_group, sent, clock=clock, events=events):
+                        events.append((sent, clock.now))
+
+                    def wait4(_pid, flags, clock=clock, events=events):
+                        events.append(("wait4", flags, clock.now))
+                        return 77, 0, "usage"
+
+                    with mock.patch.object(engine.os, "killpg", killpg), \
+                            mock.patch.object(engine.os, "wait4", wait4):
+                        self.wait(host, poll=poll, clock=clock, **overrides)
+                    (sent, killed_at), reaped = events[-2:]
+                    self.assertEqual(sent, signal.SIGKILL)
+                    self.assertEqual(reaped, ("wait4", 0, killed_at))
+                    self.assertEqual(clock.now, killed_at)
 
     def test_kill_and_reap_group_kills_the_group_and_reaps_the_child(self):
         process = SimpleNamespace(pid=77, returncode=None)

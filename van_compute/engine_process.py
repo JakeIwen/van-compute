@@ -104,6 +104,42 @@ DEFAULT_TERMINATE_GRACE = 10.0
 DEFAULT_KILL_GRACE = 2.0
 
 
+def _signal_child_group(process, sig, host) -> bool:
+    """Signal the child's group; True when the Mac refused.
+
+    macOS says EPERM when no member can be signalled.  Normally all of them have
+    just exited and wait to be reaped, so the refusal is no reason to lose the
+    job's real outcome.  Linux accepts such a signal: a refusal there is real.
+    """
+    try:
+        os.killpg(process.pid, sig)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        if host is not Host.MAC:
+            raise
+        return True
+    return False
+
+
+def _reap_refused_child(process, monitor, poll, clock):
+    """Reap a child whose SIGKILL the Mac refused, and return its usage.
+
+    Bounded, unlike the wait after an accepted SIGKILL: a live child the worker
+    may not signal would never exit.
+    """
+    deadline = clock.monotonic() + DEFAULT_KILL_GRACE
+    while True:
+        completed = poll(process)
+        if completed is not None:
+            return completed[1]
+        if clock.monotonic() >= deadline:
+            raise monitor.error_type(
+                f"analysis process {process.pid} is still running and cannot be killed"
+            )
+        clock.sleep(0.05)
+
+
 def _finish_wait(
     process, monitor, timed_out, interrupted, poll, clock,
     terminate_grace=DEFAULT_TERMINATE_GRACE,
@@ -114,41 +150,34 @@ def _finish_wait(
         else bool(monitor.resource_limit or monitor.resource_monitor_error)
     )
     if limited:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        code = 137 if monitor.resource_limit else 125
+        if _signal_child_group(process, signal.SIGKILL, monitor.host):
+            usage = _reap_refused_child(process, monitor, poll, clock)
+            return monitor.outcome(code, usage, timed_out, interrupted)
         waited_pid, status, usage = os.wait4(process.pid, 0)
         if waited_pid != process.pid:
             label = "local analysis" if monitor.host is Host.PI else "analysis"
             raise monitor.error_type(f"lost track of resource-limited {label} process")
         process.returncode = os.waitstatus_to_exitcode(status)
-        return monitor.outcome(
-            137 if monitor.resource_limit else 125, usage, timed_out, interrupted
-        )
-    try:
-        os.killpg(process.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
+        return monitor.outcome(code, usage, timed_out, interrupted)
+    code = 124 if timed_out else 143
+    _signal_child_group(process, signal.SIGTERM, monitor.host)
     grace = terminate_grace() if callable(terminate_grace) else terminate_grace
     terminate_deadline = clock.monotonic() + grace
     while clock.monotonic() < terminate_deadline:
         completed = poll(process)
         if completed is not None:
-            return monitor.outcome(
-                124 if timed_out else 143, completed[1], timed_out, interrupted
-            )
+            return monitor.outcome(code, completed[1], timed_out, interrupted)
         clock.sleep(0.1)
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+    if _signal_child_group(process, signal.SIGKILL, monitor.host):
+        usage = _reap_refused_child(process, monitor, poll, clock)
+        return monitor.outcome(code, usage, timed_out, interrupted)
     waited_pid, status, usage = os.wait4(process.pid, 0)
     if waited_pid != process.pid:
         label = "local analysis" if monitor.host is Host.PI else "analysis child"
         raise monitor.error_type(f"lost track of {label} process")
     process.returncode = os.waitstatus_to_exitcode(status)
-    return monitor.outcome(124 if timed_out else 143, usage, timed_out, interrupted)
+    return monitor.outcome(code, usage, timed_out, interrupted)
 
 
 def wait_for_process(
@@ -257,6 +286,11 @@ def terminate_group(
             os.killpg(group, sig)
         except ProcessLookupError:
             return True
+        except PermissionError:
+            # The Mac refuses a group of unreaped zombies; the poll below waits
+            # for the reap, and still fails if a live member remains.
+            if host is not Host.MAC:
+                raise
         deadline = clock.monotonic() + grace
         while clock.monotonic() < deadline:
             if not exists(group):

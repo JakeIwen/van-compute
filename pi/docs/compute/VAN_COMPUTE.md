@@ -1246,6 +1246,10 @@ added 19 fixtures in two new scenarios (`queue_cli_cancel`,
 9. **Cleanup:** Both terminate descendants before publication. Pi records a
    cleanup boolean and fails on process-group inspection PermissionError;
    Mac treats PermissionError as existence and returns no cleanup boolean.
+   macOS also refuses to signal a group whose members have all just exited, so
+   the Mac waits for the reap (at most `DEFAULT_KILL_GRACE` for the job's own
+   process, then it fails) and keeps the job's real outcome; on the Pi a refused
+   signal fails the job.
    Cleanup timing and TERM/KILL grace periods are preserved.
 10. **Interruption/failure:** Pi publishes interruption as exit 143. Mac raises
     WorkerShutdown, uploads nothing and leaves its exact-slot lease resumable.

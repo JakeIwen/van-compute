@@ -61,6 +61,8 @@ free of package imports or untrusted startup PYTHONPATH.
 The Pi broker descendant-cleanup integration test runs on Linux: macOS agent
 sandboxes can refuse orphan process-group inspection. The complete suite reports
 that platform skip on macOS; run it under Pi Python 3.11 for the broker boundary.
+The Mac worker's zombie-group tests (`test_van_compute_worker_zombie_group.py`)
+run only on macOS, whose refusal to signal such a group they cover.
 The installer shell-entry test runs only on macOS because the supported wrapper
 requires `/bin/zsh`. Child-environment fixtures seed the Mac compatibility
 variable they pin, so their bytes remain deterministic on Linux and macOS.
