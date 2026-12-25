@@ -44,7 +44,8 @@ def unload_bound_seconds(
 
     A plist installed before the template set `ExitTimeOut` ran on launchd's
     shorter default, so the template's value still covers it. A rollback tree's
-    template may predate the setting too.
+    template may predate the setting too. launchd may cut a large value short (at
+    60 s, measured on macOS 27.0.1); that only makes this bound longer than needed.
     """
     for payload in (installed, template):
         seconds = payload.get("ExitTimeOut")

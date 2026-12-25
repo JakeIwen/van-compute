@@ -31,18 +31,34 @@ from van_compute import engine_process, protocol, worker
 # size limits under macOS background policy; no constant bounds that disk work.
 MEASURED_CLEANUP_SECONDS = 23
 
+# The longest launchd waits between SIGTERM and SIGKILL in the login (`gui`)
+# domain, whatever ExitTimeOut asks for. Measured 2026-12-25 on macOS 27.0.1
+# (26A434): `launchctl print` showed 59 and 60 as asked but 60 for 61, 90 and
+# 112, and a script that never exits was killed at 60.0 s with 112 in its plist.
+# launchd.plist(5) does not mention the cap; no other domain was measured.
+LAUNCHD_MAX_EXIT_SECONDS = 60
 
-def configured_job_stop_seconds() -> float:
+# How far the worst case overruns that cap: known and accepted, not wanted. A
+# change here, in either direction, needs "Stopping the worker" in
+# VAN_COMPUTE.md and the comment in the plist changed with it.
+ACCEPTED_JOB_STOP_OVERRUN_SECONDS = 6
+ACCEPTED_CLEANUP_OVERRUN_SECONDS = 29
+
+
+def configured_job_stop_seconds(
+    process_table_samples: int = worker.SCHEDULER_SLOTS,
+) -> float:
     """The worker's configured waits between SIGTERM and the end of its last job.
 
     Slots stop their jobs concurrently, except that each may first have to take
     one process-table sample, and those run one at a time under a shared lock.
+    By default every slot is caught in that queue, which is the worst case.
     """
     group_grace = inspect.signature(
         worker.terminate_remaining_process_group
     ).parameters["grace_seconds"].default
     return (
-        worker.SCHEDULER_SLOTS * worker.PROCESS_TABLE_TIMEOUT
+        process_table_samples * worker.PROCESS_TABLE_TIMEOUT
         + engine_process.DEFAULT_TERMINATE_GRACE
         + engine_process.DEFAULT_KILL_GRACE  # reaping a child macOS would not signal
         + 2 * group_grace  # SIGTERM, then SIGKILL, for what the child left behind
@@ -214,17 +230,40 @@ class VanComputeDeploymentTests(DeploymentFixtureMixin, unittest.TestCase):
             ):
                 installer._verify_release(release, source)
 
-    def test_launchd_waits_out_the_worker_shutdown_budget(self):
-        # Killed any earlier, the worker leaves a job that ignores SIGTERM
-        # running beside the copy its restarted slot resumes.
+    def launchagent_exit_timeout(self):
         with tempfile.TemporaryDirectory() as directory:
             installer = self.make_installer(directory)
             release = installer.paths.release_parent / self.source.mac_version
             payload = plistlib.loads(installer.build_launchagent(release, self.source))
         self.assertIn("ExitTimeOut", payload, "launchd's default is 5 seconds")
-        self.assertGreaterEqual(
-            payload["ExitTimeOut"],
-            configured_job_stop_seconds() + MEASURED_CLEANUP_SECONDS,
+        return payload["ExitTimeOut"]
+
+    def test_the_exit_timeout_is_one_launchd_honours_and_fits_a_normal_stop(self):
+        # Guaranteed, as far as configured waits go: a stop whose slots do not
+        # queue for the process table ends within the time launchd really gives,
+        # even when the jobs ignore SIGTERM and need the measured clean-up.
+        allowed = self.launchagent_exit_timeout()
+        self.assertLessEqual(
+            allowed, LAUNCHD_MAX_EXIT_SECONDS, "launchd silently ignores the excess"
+        )
+        self.assertLessEqual(
+            configured_job_stop_seconds(process_table_samples=1)
+            + MEASURED_CLEANUP_SECONDS,
+            allowed,
+        )
+
+    def test_the_worst_worker_shutdown_overruns_launchd_by_the_documented_amount(self):
+        # NOT guaranteed: with every slot queued for a slow process-table sample,
+        # launchd kills the worker first. A job that ignores SIGTERM can then run
+        # on beside the copy its restarted slot resumes, and work directories can
+        # stay behind. Passing means that gap is the documented one, not closed.
+        allowed = self.launchagent_exit_timeout()
+        job_stop = configured_job_stop_seconds()
+        self.assertEqual(
+            (job_stop - allowed, job_stop + MEASURED_CLEANUP_SECONDS - allowed),
+            (ACCEPTED_JOB_STOP_OVERRUN_SECONDS, ACCEPTED_CLEANUP_OVERRUN_SECONDS),
+            "the worst-case overrun changed: update the accepted values, "
+            '"Stopping the worker" in VAN_COMPUTE.md and the plist comment',
         )
 
     def test_launchagent_atomic_replace_stages_on_the_target_filesystem(self):

@@ -644,7 +644,9 @@ then temporarily fences the public Pi queue CLI. It waits up to 15 seconds for
 an idle worker before unloading that disabled job, then until launchd confirms
 the service is gone: at most the `ExitTimeOut` of the installed plist (the
 template's, when that plist has none) plus 10 seconds, `launchctl`'s own time
-included; see "Stopping the worker" below. A failed query never counts as gone. A
+included, so 70 seconds with the current template. launchd itself waits no longer
+than 60 seconds, so an installed plist that asks for more only makes this bound
+longer than needed; see "Stopping the worker" below. A failed query never counts as gone. A
 worker not confirmed gone by then aborts the install before cutover. It then waits up to
 120 seconds for already loaded `van_compute submit` or `pi_compute run` processes.
 It checks every queued or running entry, including hidden submission staging
@@ -754,8 +756,9 @@ launchctl print "gui/$(id -u)/com.jacobr.van-compute-worker" >/dev/null 2>&1; ec
 ```
 
 Repeat the second command until it prints 113, "Could not find specified service".
-Zero means the worker is still listed, and any other status proves nothing. If it
-stays 0 for more than two minutes, the removal is still unconfirmed: check the
+Zero means the worker is still listed, and any other status proves nothing.
+launchd kills a stopping worker after at most 60 seconds, whatever its plist
+asks for, so if it stays 0 for more than 70 seconds, the removal is still unconfirmed: check the
 service's state and pid with `launchctl print` before intervening. Once it prints 113, either run the rollback above
 again, or restore service with the plist that is still installed:
 
@@ -1216,7 +1219,14 @@ Jobs run in their own process groups, which launchd does not kill with the
 worker, so a kill before the jobs are stopped leaves them running beside their
 resumed copies, with their work directories left behind.
 
-`ExitTimeOut` is a budget for stopping the jobs and cleaning up:
+`ExitTimeOut` is 60 because launchd waits no longer than that in the login
+domain, whatever the plist asks for. Measured 2026-12-25 on macOS 27.0.1:
+`launchctl print` showed 60 for plists asking for 61, 90 and 112, and a script
+that never exits was killed at 60.0 seconds with 112 in its plist.
+`launchd.plist(5)` does not mention the cap. A larger value has no effect, so
+only a faster stop can close the gap below.
+
+The worker's worst case does not fit in those 60 seconds:
 
 | Wait | Seconds | Source |
 | --- | --- | --- |
@@ -1225,20 +1235,29 @@ resumed copies, with their work directories left behind.
 | Reaping that process when macOS refuses the SIGKILL | 2 | `DEFAULT_KILL_GRACE` |
 | SIGTERM, then SIGKILL, for what is left of its group | 2 + 2 | `terminate_remaining_process_group` |
 | Result scrub and work-directory removal, ten jobs at the size limits | 23 | measured 2026-12-25 under background policy |
-| Margin | 23 | the clean-up again |
 
-That makes 112. A job that ignores SIGTERM is normally gone in about 10 seconds.
-The first row needs ten `ps` runs that each succeed just short of their timeout;
-real timeouts normally put every slot on a shared backoff instead.
+- **What fits:** a normal stop. A job that ignores SIGTERM is normally gone in
+  about 10 seconds. With one process-table sample instead of ten, every other wait
+  used in full and the measured clean-up, the sum is 44 seconds.
+- **What does not:** all ten slots queued for samples that each take up to 5
+  seconds. Stopping the jobs then takes 66 seconds, 6 more than launchd allows,
+  and 89 with the clean-up, 29 more. It needs ten `ps` runs that each succeed just
+  short of their timeout; real timeouts normally put every slot on a shared
+  backoff instead.
+- **What happens then:** launchd kills the worker at 60 seconds. A job the worker
+  had not yet killed, whose script ignores SIGTERM, is left running beside its
+  resumed copy. A work directory not yet removed stays behind, and nothing removes
+  it later.
 
-It is not a hard maximum. Poll sleeps, scheduling and disk work are outside the
-sum, and so is the wait for a child whose SIGKILL macOS accepted, which has no
-limit. The clean-up is one measurement, not a bound. The deployment-contract test
-requires only the 89 seconds above the margin, and it reads the named constants
-and defaults: an override passed at a call site would escape it.
+These sums are not hard maximums. Poll sleeps, scheduling and disk work are
+outside them, and so is the wait for a child whose SIGKILL macOS accepted, which
+has no limit. The clean-up is one measurement, not a bound. The deployment-contract
+tests fail if the plist asks for more than 60, if the 44-second stop no longer fits,
+or if either overrun (6 or 29 seconds) changes. They read the named constants and
+defaults: an override passed at a call site would escape them.
 
 The cost is that a stuck worker can delay a restart, a logout or a shutdown by
-nearly two minutes. A forced shutdown does not wait, so it guarantees nothing
+up to a minute. A forced shutdown does not wait, so it guarantees nothing
 about containment.
 
 Transfers are left out on purpose. A stop does not interrupt an RPC (90 seconds)

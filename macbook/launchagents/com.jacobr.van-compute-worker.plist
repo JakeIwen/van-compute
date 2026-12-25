@@ -29,13 +29,15 @@
     <key>ThrottleInterval</key>
     <integer>10</integer>
     <!-- launchd SIGKILLs the worker this long after SIGTERM, and a job it had
-         not finished stopping then runs on beside its resumed copy. A budget,
-         not a guarantee: 66 s for the worker's configured waits, 23 s for a
-         measured clean-up of ten jobs at the size limits, 23 s of margin. See
-         "Stopping the worker" in VAN_COMPUTE.md; a deployment-contract test
-         holds it to at least the first two. -->
+         not finished stopping then runs on beside its resumed copy. 60 s is
+         the most launchd honours in the login domain (measured on macOS
+         27.0.1); a larger value has no effect. A normal stop fits. The worst
+         case does not: 66 s for the worker's configured waits, 89 s with a
+         measured clean-up of ten jobs at the size limits. See "Stopping the
+         worker" in VAN_COMPUTE.md; a deployment-contract test pins the cap and
+         both overruns. -->
     <key>ExitTimeOut</key>
-    <integer>112</integer>
+    <integer>60</integer>
     <key>Umask</key>
     <integer>63</integer>
     <key>StandardOutPath</key>
