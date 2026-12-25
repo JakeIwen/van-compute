@@ -969,26 +969,31 @@ def process_group_resources(group_id: int) -> tuple[int, int]:
                 raise WorkerError(
                     detail or f"resource watchdog ps exited {completed.returncode}"
                 )
-            groups: dict[int, tuple[int, int]] = {}
-            for line in completed.stdout.splitlines():
-                fields = line.split()
-                if len(fields) != 2:
-                    continue
-                try:
-                    process_group, resident_kib = map(int, fields)
-                except ValueError:
-                    continue
-                prior_rss, prior_count = groups.get(process_group, (0, 0))
-                groups[process_group] = (
-                    prior_rss + max(0, resident_kib) * 1024,
-                    prior_count + 1,
-                )
-            _PROCESS_TABLE_GROUPS = groups
+            _PROCESS_TABLE_GROUPS = _parse_process_table(completed.stdout)
             _PROCESS_TABLE_SAMPLED_AT = now
             _PROCESS_TABLE_BLIND_SINCE = None
             _PROCESS_TABLE_TIMEOUTS = 0
             _PROCESS_TABLE_RETRY_AT = 0.0
         return _PROCESS_TABLE_GROUPS.get(group_id, (0, 0))
+
+
+def _parse_process_table(listing: str) -> dict[int, tuple[int, int]]:
+    """Aggregate `ps` rows of group and RSS (KiB) into bytes and count by group."""
+    groups: dict[int, tuple[int, int]] = {}
+    for line in listing.splitlines():
+        fields = line.split()
+        if len(fields) != 2:
+            continue
+        try:
+            process_group, resident_kib = map(int, fields)
+        except ValueError:
+            continue
+        prior_rss, prior_count = groups.get(process_group, (0, 0))
+        groups[process_group] = (
+            prior_rss + max(0, resident_kib) * 1024,
+            prior_count + 1,
+        )
+    return groups
 
 
 def _process_table_tolerated(group_id: int, now: float) -> tuple[int, int]:
