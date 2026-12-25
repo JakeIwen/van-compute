@@ -31,11 +31,13 @@ from van_compute import engine_process, protocol, worker
 # size limits under macOS background policy; no constant bounds that disk work.
 MEASURED_CLEANUP_SECONDS = 23
 
-# The longest launchd waits between SIGTERM and SIGKILL in the login (`gui`)
-# domain, whatever ExitTimeOut asks for. Measured 2026-12-25 on macOS 27.0.1
-# (26A434): `launchctl print` showed 59 and 60 as asked but 60 for 61, 90 and
-# 112, and a script that never exits was killed at 60.0 s with 112 in its plist.
-# launchd.plist(5) does not mention the cap; no other domain was measured.
+# launchd cuts longer positive ExitTimeOut values in this Mac's login (`gui`)
+# domain to this. Measured 2026-12-25 on macOS 27.0.1 (26A434): `launchctl print`
+# showed 59 and 60 as asked but 60 for 61, 90 and 112, and a script that never
+# exits was killed at 60.0 s with 112 in its plist. It is a compiled default of 60
+# that is configurable (`MaxExitTimeOut`, boot argument `launch_max_exit_timeout=`,
+# not set here), not a fixed law. launchd.plist(5) does not mention it, and calls
+# zero infinity; no other domain was measured.
 LAUNCHD_MAX_EXIT_SECONDS = 60
 
 # How far the worst case overruns that cap: known and accepted, not wanted. A
@@ -236,15 +238,17 @@ class VanComputeDeploymentTests(DeploymentFixtureMixin, unittest.TestCase):
             release = installer.paths.release_parent / self.source.mac_version
             payload = plistlib.loads(installer.build_launchagent(release, self.source))
         self.assertIn("ExitTimeOut", payload, "launchd's default is 5 seconds")
+        self.assertIs(type(payload["ExitTimeOut"]), int, "launchd specifies an integer")
         return payload["ExitTimeOut"]
 
-    def test_the_exit_timeout_is_one_launchd_honours_and_fits_a_normal_stop(self):
+    def test_the_exit_timeout_is_launchds_cap_and_fits_a_normal_stop(self):
         # Guaranteed, as far as configured waits go: a stop whose slots do not
         # queue for the process table ends within the time launchd really gives,
         # even when the jobs ignore SIGTERM and need the measured clean-up.
         allowed = self.launchagent_exit_timeout()
-        self.assertLessEqual(
-            allowed, LAUNCHD_MAX_EXIT_SECONDS, "launchd silently ignores the excess"
+        self.assertEqual(
+            allowed, LAUNCHD_MAX_EXIT_SECONDS,
+            "ask for all launchd gives: it silently ignores any excess",
         )
         self.assertLessEqual(
             configured_job_stop_seconds(process_table_samples=1)

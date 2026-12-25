@@ -644,9 +644,10 @@ then temporarily fences the public Pi queue CLI. It waits up to 15 seconds for
 an idle worker before unloading that disabled job, then until launchd confirms
 the service is gone: at most the `ExitTimeOut` of the installed plist (the
 template's, when that plist has none) plus 10 seconds, `launchctl`'s own time
-included, so 70 seconds with the current template. launchd itself waits no longer
-than 60 seconds, so an installed plist that asks for more only makes this bound
-longer than needed; see "Stopping the worker" below. A failed query never counts as gone. A
+included, so 70 seconds with the current template. launchd cuts a positive timeout
+in this Mac's login domain to 60 seconds, so an installed plist that asks for more
+only makes this bound longer than needed; see "Stopping the worker" below. A failed
+query never counts as gone. A
 worker not confirmed gone by then aborts the install before cutover. It then waits up to
 120 seconds for already loaded `van_compute submit` or `pi_compute run` processes.
 It checks every queued or running entry, including hidden submission staging
@@ -757,8 +758,8 @@ launchctl print "gui/$(id -u)/com.jacobr.van-compute-worker" >/dev/null 2>&1; ec
 
 Repeat the second command until it prints 113, "Could not find specified service".
 Zero means the worker is still listed, and any other status proves nothing.
-launchd kills a stopping worker after at most 60 seconds, whatever its plist
-asks for, so if it stays 0 for more than 70 seconds, the removal is still unconfirmed: check the
+launchd cuts a positive `ExitTimeOut` in this Mac's login domain to 60 seconds, so
+if it stays 0 for more than 70 seconds, the removal is still unconfirmed: check the
 service's state and pid with `launchctl print` before intervening. Once it prints 113, either run the rollback above
 again, or restore service with the plist that is still installed:
 
@@ -1190,7 +1191,13 @@ plist and `launchctl print` arguments. Automatic restart retries the configured
 hostname, so it cannot repair an obsolete connection target. A hostname-only
 repair must preserve the installed release, dataset and isolation options, save
 the original plist, reload the agent from a regular Terminal, and verify a fresh
-10-slot lease on the Pi. Check for running jobs before restarting the worker.
+10-slot lease on the Pi.
+
+Before a planned restart, wait until the worker is idle:
+`/home/pi/van_compute/scripts/pi_compute.py list --limit 1000` on the Pi must show
+no running job on an `m4mac` slot (the default limit can hide an older one). A
+restart with jobs running can leave a duplicate copy of a job running and an
+abandoned work directory; see "Stopping the worker" below.
 
 The full installer deliberately refuses queued or running work. If the worker
 is offline and jobs are waiting for it, restore connectivity to the existing
@@ -1200,6 +1207,7 @@ LaunchAgent alone, confirms availability.
 
 ```zsh
 launchctl print "gui/$(id -u)/com.jacobr.van-compute-worker"
+# Restarts the worker: for a planned restart, only once it is idle (see above).
 launchctl kickstart -k "gui/$(id -u)/com.jacobr.van-compute-worker"
 tail -n 100 "$HOME/Library/Caches/van-compute/logs/worker.stderr.log"
 ```
@@ -1219,12 +1227,15 @@ Jobs run in their own process groups, which launchd does not kill with the
 worker, so a kill before the jobs are stopped leaves them running beside their
 resumed copies, with their work directories left behind.
 
-`ExitTimeOut` is 60 because launchd waits no longer than that in the login
-domain, whatever the plist asks for. Measured 2026-12-25 on macOS 27.0.1:
-`launchctl print` showed 60 for plists asking for 61, 90 and 112, and a script
-that never exits was killed at 60.0 seconds with 112 in its plist.
-`launchd.plist(5)` does not mention the cap. A larger value has no effect, so
-only a faster stop can close the gap below.
+`ExitTimeOut` is 60 because launchd cuts longer positive timeouts in this Mac's
+login domain to that. Measured 2026-12-25 on macOS 27.0.1: `launchctl print`
+showed 60 for plists asking for 61, 90 and 112, and a script that never exits was
+killed at 60.0 seconds with 112 in its plist. The cap is a compiled default of 60
+that is configurable, not a fixed law: `/sbin/launchd` reads an override from
+`MaxExitTimeOut` or the boot argument `launch_max_exit_timeout=`, and this Mac
+sets no such boot argument. `launchd.plist(5)` does not mention the cap; it says
+zero means infinity and should not be used. With the cap at its default a larger
+value has no effect, so only a faster stop can close the gap below.
 
 The worker's worst case does not fit in those 60 seconds:
 
@@ -1252,7 +1263,7 @@ The worker's worst case does not fit in those 60 seconds:
 These sums are not hard maximums. Poll sleeps, scheduling and disk work are
 outside them, and so is the wait for a child whose SIGKILL macOS accepted, which
 has no limit. The clean-up is one measurement, not a bound. The deployment-contract
-tests fail if the plist asks for more than 60, if the 44-second stop no longer fits,
+tests fail if the plist asks for anything but 60, if the 44-second stop no longer fits,
 or if either overrun (6 or 29 seconds) changes. They read the named constants and
 defaults: an override passed at a call site would escape them.
 
