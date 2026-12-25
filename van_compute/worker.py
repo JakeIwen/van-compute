@@ -913,7 +913,9 @@ def process_group_exists(group_id: int) -> bool:
     )
 
 
-def process_group_resources(group_id: int) -> tuple[int, int]:
+def process_group_resources(
+    group_id: int, should_stop: Callable[[], bool] = lambda: False
+) -> tuple[int, int]:
     """Return aggregate RSS/count from one shared process-table sample.
 
     A ps timeout leaves the reading unknown: callers get the last good table
@@ -922,11 +924,18 @@ def process_group_resources(group_id: int) -> tuple[int, int]:
     probing until an exponential backoff (capped at PROCESS_TABLE_RETRY_MAX)
     expires, so ten slots do not queue serial five-second probes on the lock
     of an already loaded Mac.
+
+    A caller told to stop gets an empty reading and starts no probe.
     """
     global _PROCESS_TABLE_GROUPS, _PROCESS_TABLE_SAMPLED_AT
     global _PROCESS_TABLE_BLIND_SINCE, _PROCESS_TABLE_TIMEOUTS
     global _PROCESS_TABLE_RETRY_AT, _PROCESS_TABLE_TIMEOUT_ERROR
     with _PROCESS_TABLE_LOCK:
+        # Checked under the lock: a stop usually arrives while the other slots
+        # queue here, and a probe each would outlast launchd's exit timeout.
+        # An empty reading, not an error, so the job counts as interrupted.
+        if should_stop():
+            return (0, 0)
         now = time.monotonic()
         if _PROCESS_TABLE_BLIND_SINCE is not None and now < _PROCESS_TABLE_RETRY_AT:
             return _process_table_tolerated(group_id, now)
@@ -1168,18 +1177,23 @@ def wait_for_analysis_process(
     free_space_reader: Callable[[Path], int] = filesystem_free_bytes,
 ) -> AnalysisOutcome:
     mac_launch.log_launched_group(process.pid, work_path)
+
+    def should_stop() -> bool:
+        return stop_event is not None and stop_event.is_set()
+
     outcome = engine.wait_for_process(
         process,
         host=engine.Host.MAC,
         error_type=WorkerError,
         timeout=timeout,
-        should_stop=lambda: stop_event is not None and stop_event.is_set(),
+        should_stop=should_stop,
         work_path=work_path,
         minimum_free_bytes=minimum_free_bytes,
         free_space_reader=free_space_reader,
         maximum_memory=maximum_memory,
         maximum_processes=maximum_processes,
-        resource_reader=resource_reader or process_group_resources,
+        resource_reader=resource_reader
+        or (lambda group: process_group_resources(group, should_stop)),
         poll=_wait4_nohang,
         clock=time,
     )

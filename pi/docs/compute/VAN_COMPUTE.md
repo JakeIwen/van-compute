@@ -1193,11 +1193,14 @@ repair must preserve the installed release, dataset and isolation options, save
 the original plist, reload the agent from a regular Terminal, and verify a fresh
 10-slot lease on the Pi.
 
-Before a planned restart, wait until the worker is idle:
-`/home/pi/van_compute/scripts/pi_compute.py list --limit 1000` on the Pi must show
-no running job on an `m4mac` slot (the default limit can hide an older one). A
-restart with jobs running can leave a duplicate copy of a job running and an
-abandoned work directory; see "Stopping the worker" below.
+A restart stops the jobs that are running, and their slots run them again from
+the start. Stopping them fits in launchd's exit timeout, so a busy worker can be
+restarted when that repeated work is acceptable. The exception is a job that is
+downloading its inputs or uploading its results: the worker waits for the
+transfer, launchd may kill it after 60 seconds, and the job's work directory then
+stays behind; see "Stopping the worker" below. To avoid both, wait until
+`/home/pi/van_compute/scripts/pi_compute.py list --limit 1000` on the Pi shows no
+running job on an `m4mac` slot (the default limit can hide an older one).
 
 The full installer deliberately refuses queued or running work. If the worker
 is offline and jobs are waiting for it, restore connectivity to the existing
@@ -1207,7 +1210,7 @@ LaunchAgent alone, confirms availability.
 
 ```zsh
 launchctl print "gui/$(id -u)/com.jacobr.van-compute-worker"
-# Restarts the worker: for a planned restart, only once it is idle (see above).
+# Restarts the worker; its running jobs start again from the beginning (see above).
 launchctl kickstart -k "gui/$(id -u)/com.jacobr.van-compute-worker"
 tail -n 100 "$HOME/Library/Caches/van-compute/logs/worker.stderr.log"
 ```
@@ -1235,43 +1238,45 @@ that is configurable, not a fixed law: `/sbin/launchd` reads an override from
 `MaxExitTimeOut` or the boot argument `launch_max_exit_timeout=`, and this Mac
 sets no such boot argument. `launchd.plist(5)` does not mention the cap; it says
 zero means infinity and should not be used. With the cap at its default a larger
-value has no effect, so only a faster stop can close the gap below.
+value has no effect, so the worker's stop has to fit in 60 seconds.
 
-The worker's worst case does not fit in those 60 seconds:
+With all ten slots busy, stopping the jobs takes at most 21 seconds of configured
+waits, and 44 with the measured clean-up:
 
 | Wait | Seconds | Source |
 | --- | --- | --- |
-| One process-table sample per slot, one at a time under a shared lock | 10 x 5 | `SCHEDULER_SLOTS`, `PROCESS_TABLE_TIMEOUT` |
+| The process-table sample under way when the stop comes | 5 | `PROCESS_TABLE_TIMEOUT` |
 | SIGTERM grace for the job's process | 10 | `DEFAULT_TERMINATE_GRACE` |
 | Reaping that process when macOS refuses the SIGKILL | 2 | `DEFAULT_KILL_GRACE` |
 | SIGTERM, then SIGKILL, for what is left of its group | 2 + 2 | `terminate_remaining_process_group` |
 | Result scrub and work-directory removal, ten jobs at the size limits | 23 | measured 2026-12-25 under background policy |
 
-- **What fits:** a normal stop. A job that ignores SIGTERM is normally gone in
-  about 10 seconds. With one process-table sample instead of ten, every other wait
-  used in full and the measured clean-up, the sum is 44 seconds.
-- **What does not:** all ten slots queued for samples that each take up to 5
-  seconds. Stopping the jobs then takes 66 seconds, 6 more than launchd allows,
-  and 89 with the clean-up, 29 more. It needs ten `ps` runs that each succeed just
-  short of their timeout; real timeouts normally put every slot on a shared
-  backoff instead.
-- **What happens then:** launchd kills the worker at 60 seconds. A job the worker
-  had not yet killed, whose script ignores SIGTERM, is left running beside its
-  resumed copy. A work directory not yet removed stays behind, and nothing removes
-  it later.
+The sample counts once, not once per slot. Slots take samples one at a time under
+a shared lock, and a slot checks for the stop again once it holds that lock, so
+slots queued there when the stop comes start no further `ps`. Ten samples in a row
+would take 50 seconds and push the stop past launchd's limit. A slot skipping its
+sample reads its job as empty rather than failing, so the job still counts as
+interrupted. A job that ignores SIGTERM is normally gone in about 10 seconds.
 
 These sums are not hard maximums. Poll sleeps, scheduling and disk work are
-outside them, and so is the wait for a child whose SIGKILL macOS accepted, which
-has no limit. The clean-up is one measurement, not a bound. The deployment-contract
-tests fail if the plist asks for anything but 60, if the 44-second stop no longer fits,
-or if either overrun (6 or 29 seconds) changes. They read the named constants and
-defaults: an override passed at a call site would escape them.
+outside them, and so are the waits for a killed `ps` and for a child whose SIGKILL
+macOS accepted, which have no limit. The clean-up is one measurement, not a bound.
+If a stop did pass 60 seconds, launchd would kill the worker: a job it had not yet
+killed, whose script ignores SIGTERM, would run on beside its resumed copy, and a
+work directory not yet removed would stay behind, since nothing removes it later.
+
+The deployment-contract tests fail if the plist asks for anything but 60, if
+either sum (21 or 44 seconds) changes, or if the larger one no longer fits. They
+read the named constants and defaults: an override passed at a call site would
+escape them. `test_van_compute_worker_stop.py` checks that no sample starts after a
+stop while all ten slots are queued.
 
 The cost is that a stuck worker can delay a restart, a logout or a shutdown by
 up to a minute. A forced shutdown does not wait, so it guarantees nothing
 about containment.
 
-Transfers are left out on purpose. A stop does not interrupt an RPC (90 seconds)
+Transfers are left out on purpose, and are the one known case that can pass 60
+seconds. A stop does not interrupt an RPC (90 seconds)
 or a bulk transfer (an hour) already under way, and the worker waits for it, so
 launchd may still kill a worker that is only waiting on the network. No job
 process is alive in that slot by then, launchd kills the worker's `ssh` clients

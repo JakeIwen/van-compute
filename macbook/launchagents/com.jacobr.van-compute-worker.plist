@@ -31,11 +31,11 @@
     <!-- launchd SIGKILLs the worker this long after SIGTERM, and a job it had
          not finished stopping then runs on beside its resumed copy. 60 s is
          the most launchd honours in the login domain (measured on macOS
-         27.0.1); a larger value has no effect. A normal stop fits. The worst
-         case does not: 66 s for the worker's configured waits, 89 s with a
-         measured clean-up of ten jobs at the size limits. See "Stopping the
-         worker" in VAN_COMPUTE.md; a deployment-contract test pins the cap and
-         both overruns. -->
+         27.0.1); a larger value has no effect. Stopping ten jobs fits: at
+         most 21 s for the worker's configured waits, 44 s with a measured
+         clean-up of ten jobs at the size limits. Network transfers are not
+         counted. See "Stopping the worker" in VAN_COMPUTE.md; a
+         deployment-contract test pins the cap and both sums. -->
     <key>ExitTimeOut</key>
     <integer>60</integer>
     <key>Umask</key>

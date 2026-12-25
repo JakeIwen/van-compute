@@ -133,7 +133,8 @@ class ZombieGroupTests(TokenProcesses, unittest.TestCase):
             worker, "prepare_job",
             return_value=(self.base / "source", [capture], [None]),
         ), mock.patch.object(
-            worker, "process_group_resources", resource_reader
+            worker, "process_group_resources",
+            lambda group, _should_stop: resource_reader(group),
         ), contextlib.redirect_stderr(io.StringIO()):
             worker.run_claimed_job(
                 worker_config(work_root=self.base / "work", timeout=timeout),
