@@ -5,6 +5,7 @@ import shlex
 
 from .constants import OLD_COMPUTE_ROOT, QUEUE_ROOT, RELEASE_LINK_GUARD, REMOTE_RELEASES, REMOTE_ROOT, REMOTE_SCRIPTS
 from .models import DeploymentError, SourceRelease
+from .worker_unload import COMMAND_SECONDS
 
 
 class RemotePhasesMixin:
@@ -398,30 +399,60 @@ case "$stage" in /home/pi/.cache/van-compute-install.*) /bin/rm -rf -- "$stage";
 '''
         self.remote.run("remove-stage", script, [self.remote_stage])
 
-    def _reload_previous_agent(self, domain: str) -> None:
-        command = [
-            "/bin/launchctl",
-            "bootstrap",
-            domain.rsplit("/", 1)[0],
-            str(self.paths.target_plist),
-        ]
-        restored = self.local.run(command, capture_output=True, check=False)
-        if restored.returncode == 0:
-            return
+    def _restoring_launchctl(self, *arguments: str) -> str:
+        """Run one restoring command; "" when it worked, else what went wrong.
+
+        Never raises: that would hide the failure being cleaned up after and the
+        commands that repair it.
+        """
+        try:
+            completed = self._launchctl(["/bin/launchctl", *arguments], COMMAND_SECONDS)
+        except DeploymentError as exc:
+            return str(exc)
+        if completed.returncode == 0:
+            return ""
+        return completed.stderr.strip() or f"launchctl exited {completed.returncode}"
+
+    def _restore_previous_agent(self, *, enable: bool, load: bool) -> None:
+        domain = self._launch_domain()
+        by_hand = []
+        if enable:
+            problem = self._restoring_launchctl("enable", domain)
+            if problem:
+                self.warn(
+                    f"WARNING: the previous Mac worker is still disabled ({problem})."
+                )
+                by_hand.append(["enable", domain])
+        if load:
+            bootstrap = [
+                "bootstrap", domain.rsplit("/", 1)[0], str(self.paths.target_plist)
+            ]
+            problem = self._restoring_launchctl(*bootstrap)
+            if problem:
+                self._warn_not_loaded(domain, problem)
+                by_hand.append(bootstrap)
+        if by_hand:
+            self.warn("Restore it by hand with:")
+            for arguments in by_hand:
+                self.warn(f"  {shlex.join(['/bin/launchctl', *arguments])}")
+
+    def _warn_not_loaded(self, domain: str, problem: str) -> None:
         # launchd refuses while it still lists the service, also one it is
         # stopping and will drop, so a refusal never means the worker is back.
-        self.warn(
-            "WARNING: the previous Mac worker was not loaded again "
-            f"({restored.stderr.strip() or f'launchctl exited {restored.returncode}'})."
-        )
-        if self._launch_state() is None:
-            self.warn("It is NOT loaded, so no Mac jobs run. Load it with:")
-        else:
+        self.warn(f"WARNING: the previous Mac worker was not loaded again ({problem}).")
+        wait = f"Wait until `launchctl print {domain}` says it could not find the service."
+        try:
+            loaded = self._launch_state() is not None
+        except DeploymentError as exc:
+            self.warn(f"Whether launchd still lists it is unknown ({exc}). {wait}")
+            return
+        if loaded:
             self.warn(
                 "launchd still lists it, but unloads it when it exits if it was "
-                f"being stopped. Once `launchctl print {domain}` fails, load it with:"
+                f"being stopped. {wait}"
             )
-        self.warn(f"  {shlex.join(command)}")
+        else:
+            self.warn("It is NOT loaded, so no Mac jobs run.")
 
     def cleanup(self) -> None:
         # Before protocol replacement, undo the fence in the only safe order:
@@ -458,18 +489,15 @@ case "$stage" in /home/pi/.cache/van-compute-install.*) /bin/rm -rf -- "$stage";
             except DeploymentError:
                 pass
             self.state.remote_stage_created = False
-        domain = self._launch_domain()
-        if self.state.previous_agent_disabled and self.state.rollback_safe:
-            self.local.run(["/bin/launchctl", "enable", domain], check=False)
+        if self.state.rollback_safe:
+            load = self.state.restore_previous_agent and not self.state.cutover_started
+            self._restore_previous_agent(
+                enable=self.state.previous_agent_disabled, load=load
+            )
             self.state.previous_agent_disabled = False
-        if (
-            self.state.restore_previous_agent
-            and not self.state.cutover_started
-            and self.state.rollback_safe
-        ):
-            self._reload_previous_agent(domain)
-            self.state.restore_previous_agent = False
-        elif self.state.restore_previous_agent and self.state.cutover_started:
+            if load:
+                self.state.restore_previous_agent = False
+        if self.state.restore_previous_agent and self.state.cutover_started:
             self.warn(
                 "The previous worker remains unloaded because the Pi protocol upgrade began."
             )

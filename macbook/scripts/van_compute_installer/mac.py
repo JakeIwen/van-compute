@@ -20,7 +20,7 @@ from .constants import (
 from .models import DeploymentError, OwnedBuild, SourceRelease
 from .sandbox_cache import make_probe_caches, run_cache_probe
 from .sandbox_proxy import probe_proxy, run_proxy_probe
-from .worker_unload import unload_and_wait, unload_bound_seconds
+from .worker_unload import service_state, unload_and_wait, unload_bound_seconds
 
 
 class MacProvisionMixin:
@@ -36,13 +36,13 @@ class MacProvisionMixin:
             user_id = int(self._run_capture(["/usr/bin/id", "-u"]).strip())
         return f"gui/{user_id}/{LABEL}"
 
-    def _launch_state(self) -> str | None:
-        completed = self.local.run(
-            ["/bin/launchctl", "print", self._launch_domain()],
-            capture_output=True,
-            check=False,
+    def _launchctl(self, arguments: Sequence[str], timeout: float):
+        return self.local.run(
+            arguments, capture_output=True, check=False, timeout=timeout
         )
-        return completed.stdout if completed.returncode == 0 else None
+
+    def _launch_state(self) -> str | None:
+        return service_state(self._launchctl, self._launch_domain())
 
     @staticmethod
     def _agent_pid(payload: str | None) -> str:
@@ -682,7 +682,7 @@ class MacProvisionMixin:
             )
         self.state.restore_previous_agent = True
         unload_and_wait(
-            self.local, domain, self._launch_state, bound,
+            self._launchctl, domain, bound,
             sleep=self.sleep, monotonic=self.monotonic,
         )
         if self.active_queue_jobs():
