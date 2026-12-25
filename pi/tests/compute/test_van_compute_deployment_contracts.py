@@ -120,6 +120,29 @@ class VanComputeDeploymentTests(DeploymentFixtureMixin, unittest.TestCase):
         self.assertIn("/home/pi/van_compute/venv/bin/python3", pre_start)
         self.assertIn("/home/pi/van_compute/venv/bin/python3", start)
 
+    def test_installed_venv_and_script_paths_are_the_pi_contract(self):
+        # Literal on purpose: other tests compare their defaults with these two
+        # constants, which alone would let both sides move together.
+        venv = installer_constants.REMOTE_VENV
+        scripts = installer_constants.REMOTE_SCRIPTS
+        self.assertEqual(venv, "/home/pi/van_compute/venv")
+        self.assertEqual(scripts, "/home/pi/van_compute/scripts")
+
+        broker = parse_directives(BROKER_SERVICE.read_text(encoding="utf-8"))
+        start = command_arguments(broker["ExecStart"][0])
+        self.assertEqual(start[start.index("--python") + 1], f"{venv}/bin/python3")
+
+        remote = FakeRemote()
+        with tempfile.TemporaryDirectory() as directory:
+            installer = self.make_installer(directory, remote=remote)
+            installer.cutover_remote(self.source)
+        root = next(args for name, args, *_ in remote.calls if name == "cutover")[1]
+        self.assertEqual((f"{root}/venv", f"{root}/scripts"), (venv, scripts))
+        # The cutover script spells both directories relative to that root.
+        cutover = remote.scripts["cutover"]
+        self.assertIn('"$root/venv/bin/python3"', cutover)
+        self.assertIn('"$root/scripts/van_compute.py"', cutover)
+
     def test_example_tasks_remain_a_valid_repository_manifest(self):
         with tempfile.TemporaryDirectory() as directory:
             source_root = Path(directory)
