@@ -33,22 +33,23 @@ time.sleep(60)
 """
 
 # The descendant's parent.  It leaves the job's group, so the SIGKILL misses it
-# and the killed descendant stays a zombie until this process exits.
+# and the killed descendant stays a zombie until this process exits, once the
+# test reports that macOS refused a signal to the group.
 KEEPER = f"""
-import os, subprocess, sys, time
+import os, pathlib, subprocess, sys, time
 leader = os.getppid()
 os.setpgid(0, 0)
 subprocess.Popen([sys.executable, '-c', {DESCENDANT!r}, *sys.argv[1:]],
                  process_group=leader)
-while os.getppid() == leader:
+deadline = time.monotonic() + 60
+while not pathlib.Path(sys.argv[2]).exists() and time.monotonic() < deadline:
     time.sleep(0.01)
-time.sleep(0.4)
 """
 
 ZOMBIE_DESCENDANT_JOB = f"""
 import signal, subprocess, sys, time
 signal.signal(signal.SIGTERM, signal.SIG_IGN)
-subprocess.Popen([sys.executable, '-c', {KEEPER!r}, READY, TOKEN])
+subprocess.Popen([sys.executable, '-c', {KEEPER!r}, READY, REFUSED, TOKEN])
 time.sleep(60)
 """
 
@@ -99,6 +100,7 @@ class ZombieGroupTests(TokenProcesses, unittest.TestCase):
         self.base = Path(temporary.name).resolve()
         self.ready = self.base / "ready"
         self.exit_request = self.base / "exit"
+        self.refused = self.base / "refused"
         self.stop = threading.Event()
         self.remote = RecordingRemote()
         short_grace = mock.patch.object(
@@ -112,7 +114,8 @@ class ZombieGroupTests(TokenProcesses, unittest.TestCase):
         tool = self.base / "source" / "tools" / "can_capture_summary.py"
         tool.parent.mkdir(parents=True)
         for name, value in (
-            ("READY", self.ready), ("EXIT", self.exit_request), ("TOKEN", self.token)
+            ("READY", self.ready), ("EXIT", self.exit_request),
+            ("REFUSED", self.refused), ("TOKEN", self.token),
         ):
             script = script.replace(name, repr(str(value)))
         tool.write_text(script, encoding="utf-8")
@@ -136,6 +139,23 @@ class ZombieGroupTests(TokenProcesses, unittest.TestCase):
                 worker_config(work_root=self.base / "work", timeout=timeout),
                 self.remote, manifest, self.stop,
             )
+
+    @contextlib.contextmanager
+    def zombie_held_until_refusal(self):
+        """Release the zombie only once macOS has refused a real signal to it."""
+        real_killpg = os.killpg
+
+        def killpg(group, sent):
+            try:
+                real_killpg(group, sent)
+            except PermissionError:
+                if sent != 0:  # not just an existence probe
+                    self.refused.touch()
+                raise
+
+        with mock.patch.object(os, "killpg", killpg):
+            yield
+        self.assertTrue(self.refused.exists(), "macOS never refused a signal")
 
     def stop_when_ready(self):
         def watch():
@@ -163,7 +183,9 @@ class ZombieGroupTests(TokenProcesses, unittest.TestCase):
 
     def test_shutdown_with_a_zombie_descendant_leaves_the_job_resumable(self):
         self.stop_when_ready()
-        with self.assertRaises(worker.WorkerShutdown):
+        with self.zombie_held_until_refusal(), self.assertRaises(
+            worker.WorkerShutdown
+        ):
             self.run_job(ZOMBIE_DESCENDANT_JOB)
         self.assert_job_left_resumable()
 
@@ -175,7 +197,9 @@ class ZombieGroupTests(TokenProcesses, unittest.TestCase):
             wait_until(self.ready.exists)
             return real_wait(process, **keywords)
 
-        with mock.patch.object(engine, "wait_for_process", wait):
+        with self.zombie_held_until_refusal(), mock.patch.object(
+            engine, "wait_for_process", wait
+        ):
             self.run_job(ZOMBIE_DESCENDANT_JOB, timeout=1)
         self.assertEqual(self.remote.finished, [124])
         execution = self.published_execution()
