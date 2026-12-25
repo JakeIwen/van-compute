@@ -13,8 +13,9 @@ from unittest import mock
 from van_compute import finished_source
 
 from van_compute import queue, retention, source_sweep
-from pi.tests.compute.test_van_compute import SUMMARY_STUB
-from pi.tests.compute.van_compute_test_fixtures import RetentionHarness
+from pi.tests.compute.van_compute_test_fixtures import (
+    RetentionHarness, SUMMARY_STUB,
+)
 
 
 class FinishedSourceTests(unittest.TestCase):

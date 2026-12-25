@@ -71,7 +71,7 @@ from van_compute import metrics
 from van_compute import frontend
 from van_compute import worker
 from van_compute import pi_can_stop
-from pi.tests.compute import test_van_compute as queue_tests
+from pi.tests.compute import van_compute_test_fixtures as shared_fixtures
 from pi.tests.compute import test_van_compute_broker as broker_tests
 EXAMPLE = Path(queue.__file__).resolve().parent / "configs/van-compute-obd.example.json"
 
@@ -303,7 +303,7 @@ class ComputeGoldenTests(unittest.TestCase):
     def configure_tasks(self):
         tools = self.source / "tools"
         tools.mkdir()
-        (tools / "can_capture_summary.py").write_text(queue_tests.SUMMARY_STUB)
+        (tools / "can_capture_summary.py").write_text(shared_fixtures.SUMMARY_STUB)
         (tools / "offline.py").write_text(TASK_SCRIPT)
         declaration = {"schema_version": 1, "tasks": []}
         for name, output, extra in (("golden-file", "report.json", []),

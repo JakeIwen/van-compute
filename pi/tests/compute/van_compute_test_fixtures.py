@@ -29,6 +29,22 @@ Path(sys.argv[1]).write_text(
 """
 
 
+SUMMARY_STUB = """#!/usr/bin/env python3
+import argparse
+import json
+from pathlib import Path
+
+parser = argparse.ArgumentParser()
+parser.add_argument('capture')
+parser.add_argument('--snapshot', action='store_true')
+parser.add_argument('--json', required=True)
+args = parser.parse_args()
+data = Path(args.capture).read_bytes()
+Path(args.json).write_text(json.dumps({'bytes': len(data), 'snapshot': args.snapshot}))
+print(f'summarized {len(data)} bytes')
+"""
+
+
 # The registry proxy runs only on the Mac worker and must hold its port on
 # ::1 too; the Pi's kernel has IPv6 disabled, so tests that start a real
 # proxy skip there.
