@@ -33,6 +33,7 @@ INSTALLER_SOURCE_FILES = tuple(
         "sandbox_cache.py",
         "sandbox_proxy.py",
         "source.py",
+        "worker_unload.py",
     )
 )
 

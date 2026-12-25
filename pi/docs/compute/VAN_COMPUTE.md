@@ -641,9 +641,11 @@ broker and worker have been validated.
 Upgrades are drain-first. The installer requires the running queue to be empty,
 disables new launches, asks a current persistent scheduler to stop claiming,
 then temporarily fences the public Pi queue CLI. It waits up to 15 seconds for
-an idle worker before unloading that disabled job (launchd then allows it its
-`ExitTimeOut`, below under "Stopping the worker"), and up to 120
-seconds for already loaded `van_compute submit` or `pi_compute run` processes.
+an idle worker before unloading that disabled job, then until launchd no longer
+lists it: at most the `ExitTimeOut` of the installed plist (the template's, when
+that plist has none) plus 10 seconds; see "Stopping the worker" below. A worker
+still listed after that aborts the install before cutover. It then waits up to
+120 seconds for already loaded `van_compute submit` or `pi_compute run` processes.
 It checks every queued or running entry, including hidden submission staging
 directories, before placing the queue in maintenance through package-link
 replacement and the first new coordinator heartbeat.
@@ -651,7 +653,9 @@ replacement and the first new coordinator heartbeat.
 Installer ownership persists across reruns so an interrupted post-protocol
 upgrade resumes forward without releasing another machine's maintenance lease.
 A failure before cutover restores the exact previous CLI and LaunchAgent in that
-order. Once package replacement begins, an incompatible previous worker is never
+order. If launchd refuses to load that LaunchAgent again (it does while the old
+worker is still stopping), the installer warns that the worker was not loaded and
+prints the command that loads it. Once package replacement begins, an incompatible previous worker is never
 restarted: the queue remains fenced in maintenance and the supported recovery is
 to rerun the same installer command until it validates the broker, worker, and
 fresh heartbeat. `--if-needed` never skips active maintenance or an upgrade-owner

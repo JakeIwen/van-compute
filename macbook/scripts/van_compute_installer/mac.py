@@ -20,6 +20,7 @@ from .constants import (
 from .models import DeploymentError, OwnedBuild, SourceRelease
 from .sandbox_cache import make_probe_caches, run_cache_probe
 from .sandbox_proxy import probe_proxy, run_proxy_probe
+from .worker_unload import unload_and_wait, unload_bound_seconds
 
 
 class MacProvisionMixin:
@@ -642,9 +643,8 @@ class MacProvisionMixin:
                 "the loaded worker has no supported regular LaunchAgent plist"
             )
         try:
-            arguments = plistlib.loads(self.paths.target_plist.read_bytes())[
-                "ProgramArguments"
-            ]
+            installed = plistlib.loads(self.paths.target_plist.read_bytes())
+            arguments = installed["ProgramArguments"]
         except (KeyError, plistlib.InvalidFileException):
             raise DeploymentError("the loaded worker LaunchAgent is invalid") from None
         if (
@@ -654,6 +654,8 @@ class MacProvisionMixin:
             raise DeploymentError(
                 "the loaded worker is not the supported persistent --serve LaunchAgent"
             )
+        # Read before anything is disabled: an unreadable template changes nothing.
+        bound = unload_bound_seconds(installed, self._launchagent_template())
         original_pid = self._agent_pid(loaded)
         domain = self._launch_domain()
         self.state.previous_agent_disabled = True
@@ -679,11 +681,10 @@ class MacProvisionMixin:
                 "The idle worker is blocked in an RPC; unloading it after a 15-second drain window."
             )
         self.state.restore_previous_agent = True
-        bootout = self.local.run(
-            ["/bin/launchctl", "bootout", domain], capture_output=True, check=False
+        unload_and_wait(
+            self.local, domain, self._launch_state, bound,
+            sleep=self.sleep, monotonic=self.monotonic,
         )
-        if bootout.returncode != 0 and self._launch_state() is not None:
-            raise DeploymentError("the previous worker could not be unloaded safely")
         if self.active_queue_jobs():
             raise DeploymentError(
                 "queue work appeared while unloading; the previous worker will be restored"
@@ -691,11 +692,14 @@ class MacProvisionMixin:
         self.local.run(["/bin/launchctl", "enable", domain])
         self.state.previous_agent_disabled = False
 
-    def build_launchagent(self, release: Path, source: SourceRelease) -> bytes:
+    def _launchagent_template(self) -> dict[str, object]:
         try:
-            payload = plistlib.loads(self.paths.source_plist.read_bytes())
+            return plistlib.loads(self.paths.source_plist.read_bytes())
         except (OSError, plistlib.InvalidFileException) as exc:
             raise DeploymentError(f"invalid LaunchAgent template: {exc}") from None
+
+    def build_launchagent(self, release: Path, source: SourceRelease) -> bytes:
+        payload = self._launchagent_template()
         python = release / "venv" / "bin" / "python"
         arguments = [
             str(python),

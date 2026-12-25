@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 
 from .constants import OLD_COMPUTE_ROOT, QUEUE_ROOT, RELEASE_LINK_GUARD, REMOTE_RELEASES, REMOTE_ROOT, REMOTE_SCRIPTS
 from .models import DeploymentError, SourceRelease
@@ -397,6 +398,31 @@ case "$stage" in /home/pi/.cache/van-compute-install.*) /bin/rm -rf -- "$stage";
 '''
         self.remote.run("remove-stage", script, [self.remote_stage])
 
+    def _reload_previous_agent(self, domain: str) -> None:
+        command = [
+            "/bin/launchctl",
+            "bootstrap",
+            domain.rsplit("/", 1)[0],
+            str(self.paths.target_plist),
+        ]
+        restored = self.local.run(command, capture_output=True, check=False)
+        if restored.returncode == 0:
+            return
+        # launchd refuses while it still lists the service, also one it is
+        # stopping and will drop, so a refusal never means the worker is back.
+        self.warn(
+            "WARNING: the previous Mac worker was not loaded again "
+            f"({restored.stderr.strip() or f'launchctl exited {restored.returncode}'})."
+        )
+        if self._launch_state() is None:
+            self.warn("It is NOT loaded, so no Mac jobs run. Load it with:")
+        else:
+            self.warn(
+                "launchd still lists it, but unloads it when it exits if it was "
+                f"being stopped. Once `launchctl print {domain}` fails, load it with:"
+            )
+        self.warn(f"  {shlex.join(command)}")
+
     def cleanup(self) -> None:
         # Before protocol replacement, undo the fence in the only safe order:
         # maintenance first, then the public CLI, then the prior worker.
@@ -441,15 +467,7 @@ case "$stage" in /home/pi/.cache/van-compute-install.*) /bin/rm -rf -- "$stage";
             and not self.state.cutover_started
             and self.state.rollback_safe
         ):
-            self.local.run(
-                [
-                    "/bin/launchctl",
-                    "bootstrap",
-                    domain.rsplit("/", 1)[0],
-                    str(self.paths.target_plist),
-                ],
-                check=False,
-            )
+            self._reload_previous_agent(domain)
             self.state.restore_previous_agent = False
         elif self.state.restore_previous_agent and self.state.cutover_started:
             self.warn(
