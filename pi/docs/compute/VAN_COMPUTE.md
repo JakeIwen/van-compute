@@ -755,8 +755,8 @@ launchctl print "gui/$(id -u)/com.jacobr.van-compute-worker" >/dev/null 2>&1; ec
 
 Repeat the second command until it prints 113, "Could not find specified service".
 Zero means the worker is still listed, and any other status proves nothing. If it
-stays 0 for more than two minutes, launchd never accepted the unload: leave the
-worker loaded and find out why. Once it prints 113, either run the rollback above
+stays 0 for more than two minutes, the removal is still unconfirmed: check the
+service's state and pid with `launchctl print` before intervening. Once it prints 113, either run the rollback above
 again, or restore service with the plist that is still installed:
 
 ```zsh

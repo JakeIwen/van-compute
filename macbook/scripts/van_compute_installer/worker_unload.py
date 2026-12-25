@@ -124,7 +124,7 @@ def wait_until_unloaded(
                 pid = re.search(r"^\s*pid = ([0-9]+)\s*$", state, re.MULTILINE)
                 outcome = (
                     f"launchd still lists it ({f'pid {pid[1]}' if pid else 'no pid'}) "
-                    "and unloads it when it exits"
+                    "and its removal is unconfirmed; check the service before intervening"
                 )
         sleep(min(POLL_SECONDS, max(0.0, deadline - monotonic())))
     raise DeploymentError(

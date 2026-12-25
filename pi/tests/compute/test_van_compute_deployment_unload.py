@@ -112,7 +112,8 @@ class WorkerUnloadTests(DeploymentFixtureMixin, unittest.TestCase):
         bound = 7 + REMOVAL_MARGIN_SECONDS
         with self.assertRaisesRegex(
             DeploymentError,
-            rf"did not exit in {bound} seconds; launchd still lists it \(pid 4321\)",
+            rf"did not exit in {bound} seconds; launchd still lists it \(pid 4321\) "
+            "and its removal is unconfirmed",
         ):
             installer.drain_worker()
         self.assertEqual(self.now, bound)
