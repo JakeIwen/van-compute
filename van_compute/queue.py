@@ -34,9 +34,9 @@ from van_compute import finished_source, job_states, protocol
 DEFAULT_SOURCE_ROOT = Path("/home/pi/dev/obd-things")
 DEFAULT_QUEUE_ROOT = DEFAULT_SOURCE_ROOT / "tmp" / "compute"
 STATE_DIRECTORIES = job_states.STATE_DIRECTORIES
-JOB_ID_RE = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}")
+JOB_ID_RE = job_states.JOB_ID_RE
 WORKER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
-LEASE_TOKEN_RE = re.compile(r"[0-9a-f]{32}")
+LEASE_TOKEN_RE = job_states.LEASE_TOKEN_RE
 RESULT_PATH_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*(?:/[A-Za-z0-9][A-Za-z0-9_.-]*)*")
 COPY_CHUNK = 1024 * 1024
 DEFAULT_HEARTBEAT_MAX_AGE = 45.0
@@ -55,14 +55,11 @@ MISSED_REASONS = (
     "other",
 )
 JOB_PLACEMENTS = job_states.JOB_PLACEMENTS
+utc_now = job_states.utc_now
 
 
 class QueueError(RuntimeError):
     pass
-
-
-def utc_now() -> str:
-    return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
 
 
 def parse_timestamp(value: str) -> dt.datetime:

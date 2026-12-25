@@ -23,7 +23,7 @@ DEFAULT_QUEUE_ROOT = Path("/home/pi/dev/obd-things/tmp/compute")
 # test pins this value to protocol.WORKER_PROTOCOL_VERSION.
 WORKER_PROTOCOL_VERSION = 2
 STATE_DIRECTORIES = job_states.METRICS_STATES
-JOB_ID_RE = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}")
+JOB_ID_RE = job_states.JOB_ID_RE
 # Keep task queries aligned with protocol._NAME_RE without
 # importing the executable protocol surface into the read-only metrics reader.
 TASK_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")

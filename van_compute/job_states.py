@@ -1,12 +1,20 @@
 """The job vocabulary shared across the queue, broker, worker and readers.
 
 A job's state is the queue directory that holds it; placements say which host
-runs it; the local worker identities are the Pi broker's own leases.  This
+runs it; the local worker identities are the Pi broker's own leases; job
+ids, lease tokens and record timestamps have one format on both hosts.  This
 module imports nothing else from the package so every reader (metrics, the
 frontend, retention) can use it.
 """
 
 from __future__ import annotations
+
+import datetime as dt
+import re
+
+# Submission time in UTC plus four random bytes; a lease token is sixteen.
+JOB_ID_RE = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}")
+LEASE_TOKEN_RE = re.compile(r"[0-9a-f]{32}")
 
 QUEUED = "queued"
 RUNNING = "running"
@@ -49,6 +57,11 @@ LOCAL_WORKER = "vanpi-local.00"
 LOCAL_WORKER_PREFIX = "vanpi-local"
 # "pi-local" is the identity older brokers used; its jobs are still local.
 LOCAL_WORKER_PREFIXES = (LOCAL_WORKER_PREFIX, "pi-local")
+
+
+def utc_now() -> str:
+    """The timestamp written into job records."""
+    return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
 
 
 def is_local_worker(worker: str) -> bool:

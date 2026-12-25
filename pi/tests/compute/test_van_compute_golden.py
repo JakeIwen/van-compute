@@ -62,6 +62,7 @@ from unittest import mock
 from flask import Flask, jsonify
 
 # The ONE import/location indirection point for the subsequent package move.
+from van_compute import job_states
 from van_compute import queue
 from van_compute import finished_source
 from van_compute import protocol
@@ -260,8 +261,9 @@ class ComputeGoldenTests(unittest.TestCase):
         fixed_dt = proxy(dt, datetime=ClockDateTime)
         fixed_time = proxy(time, monotonic=lambda: 100 + next(self.monotonic_ticks) * 0.125)
         fixed_secrets = proxy(secrets, token_hex=lambda n: f"{next(self.tokens):0{2*n}x}")
-        for module in (queue, broker, worker, pi_can_stop):
+        for module in (job_states, queue, broker, pi_can_stop):
             self.stack.enter_context(mock.patch.object(module, "dt", fixed_dt))
+        for module in (queue, broker, worker, pi_can_stop):
             self.stack.enter_context(mock.patch.object(module, "time", fixed_time))
         for module in (queue, broker):
             self.stack.enter_context(mock.patch.object(module, "secrets", fixed_secrets))

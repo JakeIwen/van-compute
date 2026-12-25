@@ -17,7 +17,6 @@ import argparse
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-import datetime as dt
 import fcntl
 import hashlib
 import json
@@ -38,8 +37,8 @@ from typing import BinaryIO, Callable, Mapping, Sequence
 
 
 from van_compute import (
-    config, engine, limited_child, mac_execution_record, mac_launch, protocol,
-    registry_proxy, task_cache,
+    config, engine, job_states, limited_child, mac_execution_record, mac_launch,
+    protocol, registry_proxy, task_cache,
 )
 from van_compute.mac_lease_audit import LeaseAudit
 from van_compute.backoff import HostRetryGate, RetryCancelled
@@ -49,6 +48,8 @@ from van_compute.path_replace import replace_paths_once
 # Mac releases place this module at <release>/app/van_compute/worker.py.
 WORKER_ROOT = Path(__file__).resolve().parents[2]
 
+
+utc_now = job_states.utc_now
 
 DEFAULT_HOST = "pi@vanpi.lan"
 DEFAULT_REMOTE_CLI = "/home/pi/van_compute/scripts/van_compute.py"
@@ -91,7 +92,7 @@ _PROCESS_TABLE_TIMEOUT_ERROR = ""
 _PROCESS_TABLE_GROUPS: dict[int, tuple[int, int]] = {}
 COPY_CHUNK = 1024 * 1024
 DATASET_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
-JOB_ID_RE = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}")
+JOB_ID_RE = job_states.JOB_ID_RE
 TEXT_RESULT_SUFFIXES = {
     ".csv",
     ".java",
@@ -135,10 +136,6 @@ class AnalysisOutcome:
     minimum_filesystem_free_bytes: int | None = None
 
 
-def utc_now() -> str:
-    return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
-
-
 def bounded_seconds(started_monotonic: float) -> float:
     return round(min(7 * 24 * 60 * 60, max(0.0, time.monotonic() - started_monotonic)), 6)
 
@@ -161,7 +158,7 @@ def manifest_lease_token(manifest: Mapping[str, object]) -> str | None:
     token = manifest.get("lease_token")
     if token is None:
         return None
-    if not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{32}", token):
+    if not isinstance(token, str) or not job_states.LEASE_TOKEN_RE.fullmatch(token):
         raise WorkerError("job manifest has an invalid lease token")
     return token
 

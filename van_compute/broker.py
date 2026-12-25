@@ -65,6 +65,7 @@ protocol = queue.protocol
 LOCAL_WORKER = job_states.LOCAL_WORKER
 LOCAL_WORKER_PREFIX = job_states.LOCAL_WORKER_PREFIX
 _is_local_worker = job_states.is_local_worker
+utc_now = job_states.utc_now
 LOCAL_PROFILES = frozenset(
     {
         "repo-test",
@@ -117,10 +118,6 @@ class LocalProcessOutcome:
     resource_limit: str | None
     resource_monitor_error: str | None
     minimum_filesystem_free_bytes: int | None
-
-
-def utc_now() -> str:
-    return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
 
 
 def _decode_mountinfo_path(value: str) -> str:
@@ -1118,7 +1115,7 @@ def execute_claimed_job(
 ) -> dict[str, object]:
     job_id = queue.validate_job_id(str(manifest.get("id", "")))
     lease_token = str(manifest.get("lease_token", ""))
-    if not re.fullmatch(r"[0-9a-f]{32}", lease_token):
+    if not job_states.LEASE_TOKEN_RE.fullmatch(lease_token):
         raise BrokerError("local job is missing a valid ownership token")
     job_path, authoritative = _require_local_job(root, job_id, lease_token)
     if job_path.name != job_id or authoritative.get("id") != job_id:
