@@ -1,5 +1,6 @@
 """A broker harness whose job hangs with a descendant, for stop and cleanup tests."""
 
+import errno
 import os
 from pathlib import Path
 import secrets
@@ -22,18 +23,13 @@ HELD = CanProbe(True, ("active-diagnostics-can0.lock",), None)
 _REAL_KILLPG = os.killpg
 
 
-def pi_killpg(group, sig):
-    """`os.killpg` with the Pi's answer for a group that is only zombies.
-
-    A killed descendant stays in the group until init reaps it.  Linux accepts
-    signals to it meanwhile, so the broker polls until the group is gone; macOS
-    says EPERM, which the broker rightly reports as a failed inspection.
-    """
-    try:
-        _REAL_KILLPG(group, sig)
-    except PermissionError:
-        if sys.platform != "darwin":
-            raise
+def group_states(group):
+    """The process states `ps` reports for the group's members."""
+    listing = subprocess.run(
+        ["ps", "-axo", "pgid=,stat="], capture_output=True, text=True, check=True
+    ).stdout
+    rows = (line.split() for line in listing.splitlines())
+    return [row[1] for row in rows if int(row[0]) == group]
 
 
 class HangingJobHarness(BrokerHarness):
@@ -41,6 +37,7 @@ class HangingJobHarness(BrokerHarness):
         super().setUp()
         self.token = f"--hang={secrets.token_hex(8)}"
         self.seen_pids = []
+        self.job_groups = set()  # recorded by hang_pids
 
     def monitor(self, probe):
         return HealthMonitor(
@@ -54,7 +51,7 @@ class HangingJobHarness(BrokerHarness):
             broker, "bubblewrap_self_test", return_value=(True, "test")
         ), mock.patch.object(
             broker, "bubblewrap_command", side_effect=self.no_sandbox
-        ), mock.patch.object(os, "killpg", pi_killpg):
+        ), mock.patch.object(os, "killpg", self.pi_killpg):
             return broker.run_once(
                 self.args,
                 health_reader=health_reader,
@@ -62,19 +59,50 @@ class HangingJobHarness(BrokerHarness):
                 **keywords,
             )
 
+    def pi_killpg(self, group, sig):
+        """`os.killpg` with the Pi's answer for this job's group of zombies.
+
+        A killed descendant stays in the group until init reaps it.  Linux
+        accepts signals to it meanwhile, so the broker polls until the group is
+        gone; macOS says EPERM, which the broker rightly reports as a failed
+        inspection.  Any other refusal is real and propagates.
+        """
+        try:
+            _REAL_KILLPG(group, sig)
+        except PermissionError as error:
+            if (
+                sys.platform != "darwin"
+                or error.errno != errno.EPERM
+                or group not in self.job_groups
+            ):
+                raise
+            # macOS also refuses a killed member that ps still shows as exiting
+            # (E): wait until it is a zombie.  Any other member is live.
+            deadline = time.monotonic() + 2
+            states = group_states(group)
+            while not all(state.startswith("Z") for state in states):
+                live = any(state[0] != "Z" and "E" not in state for state in states)
+                if live or time.monotonic() > deadline:
+                    raise
+                states = group_states(group)
+            if not states:  # reaped since the refusal: get the current answer
+                _REAL_KILLPG(group, sig)
+
     def submit_hanging(self):
         return self.submit(arguments=[self.token])
 
     def hang_pids(self):
         """Pids of the job and its descendant (both carry the token)."""
         listing = subprocess.run(
-            ["ps", "-axo", "pid=,command="], capture_output=True, text=True
+            ["ps", "-axo", "pid=,pgid=,command="], capture_output=True, text=True
         ).stdout
-        return [
-            int(line.split(None, 1)[0])
+        rows = [
+            line.split(None, 2)
             for line in listing.splitlines()
             if self.token in line and "ps -axo" not in line
         ]
+        self.job_groups.update(int(group) for _pid, group, _command in rows)
+        return [int(pid) for pid, _group, _command in rows]
 
     def assert_gone(self, pids):
         deadline = time.monotonic() + 3
