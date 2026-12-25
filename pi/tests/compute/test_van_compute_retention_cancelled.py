@@ -2,15 +2,16 @@
 
 import unittest
 
-from pi.tests.compute.test_van_compute_finished_source import RetentionPurgesSourceTrashTests
+# The module, not the class: a TestCase class named here would run a second time.
+from pi.tests.compute import test_van_compute_finished_source as finished_source_tests
 from pi.tests.compute.van_compute_test_fixtures import RetentionHarness
 
 
 class CancelledRetentionTests(RetentionHarness, unittest.TestCase):
     # Borrow the helpers without inheriting (and re-running) those tests.
-    add_marker = RetentionPurgesSourceTrashTests.add_marker
-    run_cli = RetentionPurgesSourceTrashTests.run_cli
-    prune = RetentionPurgesSourceTrashTests.prune
+    add_marker = finished_source_tests.RetentionPurgesSourceTrashTests.add_marker
+    run_cli = finished_source_tests.RetentionPurgesSourceTrashTests.run_cli
+    prune = finished_source_tests.RetentionPurgesSourceTrashTests.prune
 
     def eligible(self, *arguments):
         code, payload, errors = self.prune(*arguments)

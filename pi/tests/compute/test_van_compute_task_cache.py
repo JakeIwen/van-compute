@@ -154,7 +154,9 @@ def run_python(code, *arguments):
     )
 
 
-class StoreTests(unittest.TestCase):
+class StoreHarness:
+    """A store in a temporary root; a mixin so sharing it reruns no tests."""
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name).resolve() / "caches"
@@ -200,6 +202,8 @@ class StoreTests(unittest.TestCase):
             time.sleep(0.02)
         return release
 
+
+class StoreTests(StoreHarness, unittest.TestCase):
     def test_second_use_sees_files_the_first_left(self):
         with self.store.use(self.request()) as first:
             (Path(first) / "stamp").write_text("one")
@@ -424,7 +428,7 @@ def stat_mode(path):
     return os.stat(path).st_mode & 0o777
 
 
-class DiscardTests(StoreTests):
+class DiscardTests(StoreHarness, unittest.TestCase):
     def test_discard_removes_an_idle_entry_and_treats_absent_as_done(self):
         self.fill("ns", "cache", 10, 0)
         self.assertIsNone(self.store.discard(self.request()))
